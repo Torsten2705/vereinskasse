@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Vereinskasse</title>
+<link rel="stylesheet" href="/kasse.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- Startbildschirm -->
+  <section id="s-start" class="screen aktiv">
+    <div class="start">
+      <h1 id="vereinsname">Vereinskasse</h1>
+      <div class="chip-icon" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="120" height="120"><rect x="10" y="6" width="44" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="3"/><path d="M22 26a14 14 0 0 1 20 0M26 32a8 8 0 0 1 12 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="38" r="3" fill="currentColor"/></svg>
+      </div>
+      <p class="gross">Bitte Chip an den Leser halten</p>
+      <button class="btn sekundaer riesig" data-aktion="pin-login">Ohne Chip: mit PIN anmelden</button>
+    </div>
+  </section>
+
+  <!-- Nummernblock (Mitgliedsnr / PIN / Betrag) -->
+  <section id="s-numpad" class="screen">
+    <div class="numpad-wrap">
+      <h2 id="np-titel">Mitgliedsnummer</h2>
+      <p id="np-hinweis" class="hinweis"></p>
+      <div id="np-anzeige" class="np-anzeige"></div>
+      <div class="numpad">
+        <button data-np="1">1</button><button data-np="2">2</button><button data-np="3">3</button>
+        <button data-np="4">4</button><button data-np="5">5</button><button data-np="6">6</button>
+        <button data-np="7">7</button><button data-np="8">8</button><button data-np="9">9</button>
+        <button data-np="zurueck" class="np-sonder">⌫</button><button data-np="0">0</button><button data-np="ok" class="np-ok">OK</button>
+      </div>
+      <button id="np-komma" class="btn sekundaer klein" data-np=",">Komma</button>
+      <button class="btn sekundaer" data-aktion="np-abbrechen">Abbrechen</button>
+    </div>
+  </section>
+
+  <!-- Hauptbildschirm: Scannen -->
+  <section id="s-haupt" class="screen">
+    <header class="kopf">
+      <div>
+        <div class="name" id="h-name"></div>
+        <div class="saldo">Offener Deckel: <strong id="h-saldo"></strong></div>
+      </div>
+      <div class="kopf-btns">
+        <button class="btn sekundaer" data-aktion="gast-ausgeben" id="btn-gast">Gast-PIN ausgeben</button>
+        <button class="btn sekundaer" data-aktion="konto">Mein Konto</button>
+        <button class="btn sekundaer" data-aktion="bezahlen">Deckel bezahlen</button>
+        <button class="btn gefahr" data-aktion="abmelden">Abmelden</button>
+      </div>
+    </header>
+    <div class="haupt">
+      <div class="warenkorb">
+        <div class="wk-kopf">
+          <h2>Warenkorb</h2>
+          <label class="schalter" id="gast-schalter"><input type="checkbox" id="gast-toggle"><span>Für einen Gast (Gastpreis)</span></label>
+        </div>
+        <ul id="wk-liste"></ul>
+        <p id="wk-leer" class="leer">Barcode scannen oder rechts einen Artikel antippen.</p>
+        <div class="wk-fuss">
+          <div class="summe">Summe <strong id="wk-summe">0,00 €</strong></div>
+          <button class="btn primaer riesig" data-aktion="buchen" id="btn-buchen" disabled>Auf meinen Deckel buchen</button>
+          <p class="hinweis">Tipp: Chip erneut vorhalten = buchen &amp; abmelden</p>
+        </div>
+      </div>
+      <div class="schnell">
+        <h2>Ohne Barcode</h2>
+        <div id="schnelltasten" class="kacheln"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Konto -->
+  <section id="s-konto" class="screen">
+    <header class="kopf">
+      <div><div class="name">Mein Konto</div><div class="saldo">Offener Deckel: <strong id="k-saldo"></strong></div></div>
+      <div class="kopf-btns">
+        <button class="btn gefahr" data-aktion="storno" id="btn-storno" hidden>Letzte Buchung stornieren</button>
+        <button class="btn sekundaer" data-aktion="pin-aendern" id="btn-pin-aendern">PIN ändern</button>
+        <button class="btn primaer" data-aktion="zurueck">Zurück</button>
+      </div>
+    </header>
+    <div class="zeitraeume" id="k-zeitraeume">
+      <button data-zeitraum="offen">Seit letzter Abrechnung</button>
+      <button data-zeitraum="monat">Dieser Monat</button>
+      <button data-zeitraum="vormonat">Letzter Monat</button>
+      <button data-zeitraum="3monate">Letzte 3 Monate</button>
+      <button data-zeitraum="jahr">Dieses Jahr</button>
+    </div>
+    <div class="konto">
+      <div class="konto-links">
+        <div class="kpi-zeile">
+          <div class="kpi"><span>Zeitraum</span><b id="k-zeitraum"></b></div>
+          <div class="kpi"><span>Verzehrt</span><b id="k-verzehr"></b></div>
+          <div class="kpi"><span>Bezahlt</span><b id="k-bezahlt"></b></div>
+        </div>
+        <h2>Was ich verzehrt habe</h2>
+        <table class="tabelle"><thead><tr><th>Artikel</th><th class="r">Anzahl</th><th class="r">Summe</th></tr></thead><tbody id="k-artikel"></tbody></table>
+      </div>
+      <div class="konto-rechts">
+        <h2>Wann – alle Buchungen</h2>
+        <div id="k-liste"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bezahlen: Vorstand bestätigt -->
+  <section id="s-vorstand" class="screen">
+    <div class="start">
+      <h2>Zahlung von <span id="v-betrag"></span> (bar)</h2>
+      <div class="chip-icon klein" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="80" height="80"><rect x="10" y="6" width="44" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="3"/><path d="M22 26a14 14 0 0 1 20 0M26 32a8 8 0 0 1 12 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="38" r="3" fill="currentColor"/></svg>
+      </div>
+      <p class="gross" id="v-text">Vorstandsmitglied: Bargeld entgegennehmen und Chip vorhalten</p>
+      <p class="hinweis" id="v-hinweis"></p>
+      <button class="btn sekundaer" data-aktion="vorstand-pin" id="v-pin-btn">Vorstand ohne Chip: PIN eingeben</button>
+      <button class="btn sekundaer" data-aktion="zurueck">Abbrechen</button>
+    </div>
+  </section>
+
+  <!-- Gast-PIN ausgegeben -->
+  <section id="s-gast" class="screen">
+    <div class="start">
+      <h2>Gastzugang für deinen Gast</h2>
+      <p class="gross" id="g-name"></p>
+      <div class="gast-pin" id="g-pin"></div>
+      <p class="hinweis">Gib diese PIN dem Gast. Er meldet sich damit über „Ohne Chip: mit PIN anmelden“ an und bucht zum Gastpreis auf seinen eigenen Gast-Deckel.<br>
+      Am Ende bezahlt der Gast über „Deckel bezahlen“. Bestätigen kann das ein Vorstand oder – wenn keiner da ist – jedes Vereinsmitglied.</p>
+      <button class="btn primaer riesig" data-aktion="zurueck">Fertig</button>
+    </div>
+  </section>
+
+  <!-- Bestätigung -->
+  <section id="s-fertig" class="screen">
+    <div class="start">
+      <div class="haken">✓</div>
+      <h1 id="f-titel">Gebucht</h1>
+      <p class="gross" id="f-text"></p>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="timeout-hinweis" class="timeout" hidden></div>
+</div>
+<script src="/kasse.js"></script>
+</body>
+</html>

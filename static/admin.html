@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vereinskasse – Verwaltung</title>
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <form id="login-form" class="karte">
+    <h1 id="login-titel">Verwaltung</h1>
+    <p class="gedimmt">Anmeldung für Vorstand und Admin</p>
+    <label>Mitgliedsnummer<input name="mitgliedsnr" autocomplete="username" required autofocus></label>
+    <label>PIN<input name="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" required></label>
+    <button class="btn primaer">Anmelden</button>
+    <p class="fehler" id="login-fehler"></p>
+  </form>
+</div>
+
+<div id="einrichtung" class="login" hidden>
+  <form id="einrichtung-form" class="karte">
+    <h1>Ersteinrichtung</h1>
+    <p class="gedimmt">Lege den ersten Admin an. Weitere Mitglieder, Vorstände und Artikel legst du danach in der Verwaltung an.</p>
+    <label>Name des Vereins<input name="vereinsname" required></label>
+    <label>Mitgliedsnummer<input name="mitgliedsnr" required></label>
+    <label>Vorname<input name="vorname" required></label>
+    <label>Nachname<input name="nachname" required></label>
+    <label>PIN (4 Ziffern)<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="\d{4}" required></label>
+    <button class="btn primaer">Admin anlegen</button>
+    <p class="fehler" id="einrichtung-fehler"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="leiste">
+    <strong id="titel">Vereinskasse</strong>
+    <nav id="nav">
+      <button data-seite="uebersicht">Übersicht</button>
+      <button data-seite="mitglieder">Mitglieder &amp; Deckel</button>
+      <button data-seite="artikel">Artikel &amp; Lager</button>
+      <button data-seite="journal">Buchungen</button>
+      <button data-seite="berichte">Berichte &amp; Export</button>
+      <button data-seite="protokoll">Protokoll</button>
+      <button data-seite="einstellungen" data-nur-admin>Einstellungen</button>
+    </nav>
+    <span class="wer"><span id="wer"></span> <button class="link" id="abmelden">Abmelden</button></span>
+  </header>
+  <main id="inhalt"></main>
+</div>
+
+<dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
+<div id="druck"></div>
+<div id="toast" class="toast" hidden></div>
+<script src="/admin.js"></script>
+</body>
+</html>

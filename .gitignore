@@ -1,0 +1,13 @@
+# Laufzeitdaten: Datenbank, PIN-Schlüssel und Backups niemals einchecken
+daten/
+*.db
+*.db-wal
+*.db-shm
+pin.key
+
+# Python
+__pycache__/
+*.pyc
+
+# System
+.DS_Store
