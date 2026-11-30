@@ -79,6 +79,7 @@ async function start() {
   const status = await api("/api/admin/status");
   document.title = status.vereinsname + " – Verwaltung";
   $("#titel").textContent = status.vereinsname;
+  designAnwenden(status);
   if (status.einrichtung_noetig) { $("#einrichtung").hidden = false; return; }
   if (token) {
     try { ich = await api("/api/admin/ich"); return appZeigen(); } catch (_) { token = null; }
@@ -635,6 +636,7 @@ SEITEN.protokoll = async (el) => {
 SEITEN.einstellungen = async (el) => {
   if (ich.rolle !== "admin") { el.innerHTML = '<p class="gedimmt">Nur für Admins.</p>'; return; }
   const e = await api("/api/admin/einstellungen");
+  const status = await api("/api/admin/status");
   const felder = [
     ["vereinsname", "Name des Vereins", "text"],
     ["kasse_timeout_sekunden", "Automatische Abmeldung an der Kasse nach (Sekunden)", "number"],
@@ -642,17 +644,53 @@ SEITEN.einstellungen = async (el) => {
     ["max_pin_fehlversuche", "PIN-Fehlversuche bis zur Sperre", "number"],
     ["sperre_minuten", "Dauer der Sperre (Minuten)", "number"],
   ];
-  el.innerHTML = `<form class="karte" id="e-form" style="max-width:640px;display:flex;flex-direction:column;gap:.75rem">
+  el.innerHTML = `<div class="zwei" style="align-items:start">
+  <form class="karte" id="e-form" style="display:flex;flex-direction:column;gap:.75rem">
     <h2>Einstellungen</h2>
     ${felder.map(([k, t, typ]) => `<label>${t}<input name="${k}" type="${typ}" value="${esc(e[k])}"></label>`).join("")}
     <label class="check"><input type="checkbox" name="vier_augen_zahlung" ${e.vier_augen_zahlung === "1" ? "checked" : ""}>
       Vier-Augen-Prinzip: Vorstandsmitglieder dürfen ihre eigene Zahlung nicht selbst bestätigen</label>
-    <div><button class="btn primaer">Speichern</button></div></form>`;
+    <div><button class="btn primaer">Speichern</button></div></form>
+  <div class="karte" style="display:flex;flex-direction:column;gap:.9rem">
+    <h2>Vereinsdesign</h2>
+    <div class="logo-vorschau"><span data-wappen="mittel" style="margin:0"></span>
+      <div style="color:#fff"><b style="font-family:var(--schrift-titel);text-transform:uppercase;font-size:1.3rem">${esc(e.vereinsname)}</b><br>
+      <small>So erscheint es an der Kasse und hier in der Verwaltung.</small></div></div>
+    <label>Vereinsfarbe
+      <span style="display:flex;gap:.5rem;align-items:center"><input type="color" id="d-farbe" value="${esc(e.vereinsfarbe)}" style="width:64px;height:44px;padding:2px">
+      <input id="d-farbcode" value="${esc(e.vereinsfarbe)}" style="width:8rem"><button type="button" class="btn" id="d-farbe-speichern">Farbe übernehmen</button></span></label>
+    <label>Vereinslogo / Wappen (PNG, JPG oder WebP, am besten mit transparentem Hintergrund)
+      <input type="file" id="d-logo" accept="image/png,image/jpeg,image/webp"></label>
+    <div class="werkzeuge">${status.logo ? '<button type="button" class="btn gefahr" id="d-logo-weg">Logo entfernen</button>' : '<span class="gedimmt">Noch kein Logo – es wird ein Wappen mit den Initialen angezeigt.</span>'}</div>
+  </div></div>`;
+  designAnwenden(status);
   $("#e-form").onsubmit = async (ev) => {
     ev.preventDefault();
     const d = Object.fromEntries(new FormData(ev.target));
     d.vier_augen_zahlung = ev.target.vier_augen_zahlung.checked ? "1" : "0";
-    try { await api("/api/admin/einstellungen", d); toast("Gespeichert.", true); } catch (err) { toast(err.message); }
+    try { await api("/api/admin/einstellungen", d); toast("Gespeichert.", true); start(); } catch (err) { toast(err.message); }
+  };
+  // Farbe: Live-Vorschau, Speichern per Knopf
+  $("#d-farbe").oninput = (ev) => { $("#d-farbcode").value = ev.target.value.toUpperCase(); document.documentElement.style.setProperty("--verein", ev.target.value); };
+  $("#d-farbcode").oninput = (ev) => { if (/^#[0-9a-f]{6}$/i.test(ev.target.value)) { $("#d-farbe").value = ev.target.value; document.documentElement.style.setProperty("--verein", ev.target.value); } };
+  $("#d-farbe-speichern").onclick = async () => {
+    try { await api("/api/admin/einstellungen", { vereinsfarbe: $("#d-farbcode").value.toUpperCase() }); toast("Vereinsfarbe gespeichert.", true); }
+    catch (err) { toast(err.message); }
+  };
+  $("#d-logo").onchange = (ev) => {
+    const datei = ev.target.files[0]; if (!datei) return;
+    if (datei.size > 2_000_000) return toast("Das Logo ist zu groß (max. 2 MB).");
+    const leser = new FileReader();
+    leser.onload = async () => {
+      try { const r = await api("/api/admin/logo", { daten: leser.result }); designAnwenden(r); toast("Logo gespeichert.", true); neuLaden(); }
+      catch (err) { toast(err.message); }
+    };
+    leser.readAsDataURL(datei);
+  };
+  if ($("#d-logo-weg")) $("#d-logo-weg").onclick = async () => {
+    if (!confirm("Logo entfernen? Es wird dann ein Wappen mit den Initialen angezeigt.")) return;
+    try { const r = await api("/api/admin/logo-entfernen", {}); designAnwenden(r); toast("Logo entfernt.", true); neuLaden(); }
+    catch (err) { toast(err.message); }
   };
 };
 

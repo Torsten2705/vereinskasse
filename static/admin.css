@@ -85,3 +85,58 @@ dialog::backdrop { background: rgba(20,30,40,.45); }
 .unterschriften { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; margin-top: 3rem; }
 .unterschriften div { border-top: 1px solid #333; padding-top: .3rem; font-size: .9rem; }
 .unterschriften div::before { content: "Datum, Unterschrift "; color: #777; }
+
+/* =====================================================================
+   Vereinsdesign (überschreibt die Grundwerte oben).
+   --verein wird beim Laden aus den Einstellungen gesetzt (Standard: PBC-Blau).
+   ===================================================================== */
+:root {
+  --verein: #386FB1;
+  --verein-dunkel: color-mix(in srgb, var(--verein) 70%, #0a1626);
+  --verein-hell: color-mix(in srgb, var(--verein) 10%, #fff);
+  --verein-mittel: color-mix(in srgb, var(--verein) 35%, #fff);
+  --akzent: var(--verein);
+  --bg: #eef3f9; --rand: #d5dfeb; --text: #13233a; --gedimmt: #5d6f86; --gefahr: #c62f3a;
+  --schrift-titel: "Roboto Condensed", "Arial Narrow", "Helvetica Neue", "Liberation Sans Narrow", Arial, sans-serif;
+}
+body { font-family: "Helvetica Neue", Arial, "Liberation Sans", sans-serif; }
+h1, h2 { font-family: var(--schrift-titel); text-transform: uppercase; letter-spacing: .04em; font-weight: 800; color: var(--verein-dunkel); }
+.neg { color: #1f8a4c; }
+.btn { font-weight: 700; }
+.btn.primaer { background: var(--verein); border-color: var(--verein); box-shadow: 0 2px 0 var(--verein-dunkel); }
+.btn:hover { border-color: var(--verein-mittel); }
+.karte { border: 0; border-top: 4px solid var(--verein); box-shadow: 0 6px 18px rgba(19,35,58,.06); }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--verein-mittel); border-color: var(--verein); }
+.kpi .wert { color: var(--verein-dunkel); font-family: var(--schrift-titel); }
+.kpi .bez { text-transform: uppercase; letter-spacing: .06em; font-size: .78rem; font-weight: 700; }
+th { text-transform: uppercase; letter-spacing: .05em; font-size: .75rem; font-weight: 700; }
+.marke.ok { background: var(--verein-hell); color: var(--verein-dunkel); }
+dialog { border-top: 6px solid var(--verein); }
+
+/* Kopfleiste in Vereinsfarben mit Wappen */
+.leiste { background: linear-gradient(100deg, #0b1a30 0%, var(--verein-dunkel) 40%, var(--verein) 100%); color: #fff; border-bottom: 0;
+  box-shadow: 0 4px 14px rgba(11,26,48,.25); }
+.leiste .marke-verein { display: flex; align-items: center; gap: .6rem; }
+.leiste #titel { font-family: var(--schrift-titel); text-transform: uppercase; letter-spacing: .05em; font-size: 1.15rem; }
+#nav button { color: rgba(255,255,255,.8); font-weight: 600; }
+#nav button:hover { color: #fff; background: rgba(255,255,255,.12); }
+#nav button.aktiv { background: #fff; color: var(--verein-dunkel); }
+.wer { color: rgba(255,255,255,.85); }
+.leiste .link { color: #fff; }
+.wappen { display: block; object-fit: contain; }
+.wappen.mini { width: 40px; height: 48px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.3)); }
+.wappen.mittel { width: 110px; height: 130px; margin: 0 auto .5rem; filter: drop-shadow(0 6px 14px rgba(0,0,0,.35)); }
+.wappen-ersatz text { font-family: var(--schrift-titel); font-weight: 800; }
+
+/* Anmeldung auf dunklem Vereinsgrund mit Schärpe */
+.login { position: relative; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--verein) 55%, #0b1a30) 0%, #0b1a30 75%); }
+.login::before { content: ""; position: absolute; inset: -20%; pointer-events: none;
+  background: linear-gradient(115deg, transparent 44%, color-mix(in srgb, var(--verein) 50%, transparent) 44%, color-mix(in srgb, var(--verein) 50%, transparent) 54%, transparent 54%); }
+.login .karte { position: relative; border-top: 6px solid var(--verein); text-align: left; }
+.login .karte h1 { text-align: center; }
+.login .karte > p.gedimmt { text-align: center; margin-top: 0; }
+
+/* Logo-Vorschau in den Einstellungen */
+.logo-vorschau { display: flex; align-items: center; gap: 1rem; padding: 1rem; border-radius: var(--radius);
+  background: linear-gradient(100deg, #0b1a30, var(--verein)); }

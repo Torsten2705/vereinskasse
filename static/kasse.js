@@ -410,9 +410,10 @@ setInterval(() => {
   try {
     info = await api("/api/kasse/info");
     $("#vereinsname").textContent = info.vereinsname;
+    designAnwenden(info);
     document.title = info.vereinsname + " – Kasse";
   } catch (e) { toast("Server nicht erreichbar"); }
   setInterval(async () => {   // Schnelltasten/Einstellungen alle 5 Minuten aktualisieren
-    if (modus === "start") { try { info = await api("/api/kasse/info"); $("#vereinsname").textContent = info.vereinsname; } catch (_) {} }
+    if (modus === "start") { try { info = await api("/api/kasse/info"); $("#vereinsname").textContent = info.vereinsname; designAnwenden(info); } catch (_) {} }
   }, 300000);
 })();

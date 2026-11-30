@@ -10,20 +10,20 @@
 <div id="app">
 
   <!-- Startbildschirm -->
-  <section id="s-start" class="screen aktiv">
+  <section id="s-start" class="screen aktiv vereinsflaeche startflaeche auf-blau">
     <div class="start">
+      <span data-wappen="gross"></span>
       <h1 id="vereinsname">Vereinskasse</h1>
-      <div class="chip-icon" aria-hidden="true">
-        <svg viewBox="0 0 64 64" width="120" height="120"><rect x="10" y="6" width="44" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="3"/><path d="M22 26a14 14 0 0 1 20 0M26 32a8 8 0 0 1 12 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="38" r="3" fill="currentColor"/></svg>
-      </div>
-      <p class="gross">Bitte Chip an den Leser halten</p>
-      <button class="btn sekundaer riesig" data-aktion="pin-login">Ohne Chip: mit PIN anmelden</button>
+      <div class="chip-zeile"><span class="chip-icon" aria-hidden="true"><svg viewBox="0 0 64 64" width="56" height="56"><rect x="10" y="6" width="44" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="4"/><path d="M22 26a14 14 0 0 1 20 0M26 32a8 8 0 0 1 12 0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="38" r="3.5" fill="currentColor"/></svg></span>Chip an den Leser halten</div>
+      <button class="btn primaer riesig" data-aktion="pin-login">Ohne Chip: mit PIN anmelden</button>
     </div>
+    <div class="fusszeile">Vereinskasse</div>
   </section>
 
   <!-- Nummernblock (Mitgliedsnr / PIN / Betrag) -->
   <section id="s-numpad" class="screen">
     <div class="numpad-wrap">
+      <span data-wappen="mini" style="align-self:center"></span>
       <h2 id="np-titel">Mitgliedsnummer</h2>
       <p id="np-hinweis" class="hinweis"></p>
       <div id="np-anzeige" class="np-anzeige"></div>
@@ -40,10 +40,13 @@
 
   <!-- Hauptbildschirm: Scannen -->
   <section id="s-haupt" class="screen">
-    <header class="kopf">
-      <div>
-        <div class="name" id="h-name"></div>
-        <div class="saldo">Offener Deckel: <strong id="h-saldo"></strong></div>
+    <header class="kopf vereinsflaeche auf-blau">
+      <div class="kopf-links">
+        <span data-wappen="mini"></span>
+        <div>
+          <div class="name" id="h-name"></div>
+          <div class="saldo">Offener Deckel: <strong id="h-saldo"></strong></div>
+        </div>
       </div>
       <div class="kopf-btns">
         <button class="btn sekundaer" data-aktion="gast-ausgeben" id="btn-gast">Gast-PIN ausgeben</button>
@@ -75,8 +78,11 @@
 
   <!-- Konto -->
   <section id="s-konto" class="screen">
-    <header class="kopf">
-      <div><div class="name">Mein Konto</div><div class="saldo">Offener Deckel: <strong id="k-saldo"></strong></div></div>
+    <header class="kopf vereinsflaeche auf-blau">
+      <div class="kopf-links">
+        <span data-wappen="mini"></span>
+        <div><div class="name">Mein Konto</div><div class="saldo">Offener Deckel: <strong id="k-saldo"></strong></div></div>
+      </div>
       <div class="kopf-btns">
         <button class="btn gefahr" data-aktion="storno" id="btn-storno" hidden>Letzte Buchung stornieren</button>
         <button class="btn sekundaer" data-aktion="pin-aendern" id="btn-pin-aendern">PIN ändern</button>
@@ -109,11 +115,9 @@
 
   <!-- Bezahlen: Vorstand bestätigt -->
   <section id="s-vorstand" class="screen">
-    <div class="start">
+    <div class="hell-wrap karte-weiss">
       <h2>Zahlung von <span id="v-betrag"></span> (bar)</h2>
-      <div class="chip-icon klein" aria-hidden="true">
-        <svg viewBox="0 0 64 64" width="80" height="80"><rect x="10" y="6" width="44" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="3"/><path d="M22 26a14 14 0 0 1 20 0M26 32a8 8 0 0 1 12 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="38" r="3" fill="currentColor"/></svg>
-      </div>
+      <div class="chip-icon blau" aria-hidden="true"><svg viewBox="0 0 64 64" width="84" height="84"><rect x="10" y="6" width="44" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="4"/><path d="M22 26a14 14 0 0 1 20 0M26 32a8 8 0 0 1 12 0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="38" r="3.5" fill="currentColor"/></svg></div>
       <p class="gross" id="v-text">Vorstandsmitglied: Bargeld entgegennehmen und Chip vorhalten</p>
       <p class="hinweis" id="v-hinweis"></p>
       <button class="btn sekundaer" data-aktion="vorstand-pin" id="v-pin-btn">Vorstand ohne Chip: PIN eingeben</button>
@@ -123,7 +127,7 @@
 
   <!-- Gast-PIN ausgegeben -->
   <section id="s-gast" class="screen">
-    <div class="start">
+    <div class="hell-wrap karte-weiss" style="max-width:820px">
       <h2>Gastzugang für deinen Gast</h2>
       <p class="gross" id="g-name"></p>
       <div class="gast-pin" id="g-pin"></div>
@@ -135,7 +139,7 @@
 
   <!-- Bestätigung -->
   <section id="s-fertig" class="screen">
-    <div class="start">
+    <div class="hell-wrap">
       <div class="haken">✓</div>
       <h1 id="f-titel">Gebucht</h1>
       <p class="gross" id="f-text"></p>
@@ -145,6 +149,7 @@
   <div id="toast" class="toast" hidden></div>
   <div id="timeout-hinweis" class="timeout" hidden></div>
 </div>
+<script src="/design.js"></script>
 <script src="/kasse.js"></script>
 </body>
 </html>

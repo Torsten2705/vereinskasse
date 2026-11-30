@@ -9,6 +9,7 @@
 <body>
 <div id="login" class="login" hidden>
   <form id="login-form" class="karte">
+    <span data-wappen="mittel"></span>
     <h1 id="login-titel">Verwaltung</h1>
     <p class="gedimmt">Anmeldung für Vorstand und Admin</p>
     <label>Mitgliedsnummer<input name="mitgliedsnr" autocomplete="username" required autofocus></label>
@@ -20,6 +21,7 @@
 
 <div id="einrichtung" class="login" hidden>
   <form id="einrichtung-form" class="karte">
+    <span data-wappen="mittel"></span>
     <h1>Ersteinrichtung</h1>
     <p class="gedimmt">Lege den ersten Admin an. Weitere Mitglieder, Vorstände und Artikel legst du danach in der Verwaltung an.</p>
     <label>Name des Vereins<input name="vereinsname" required></label>
@@ -34,7 +36,7 @@
 
 <div id="app" hidden>
   <header class="leiste">
-    <strong id="titel">Vereinskasse</strong>
+    <span class="marke-verein"><span data-wappen="mini"></span><strong id="titel">Vereinskasse</strong></span>
     <nav id="nav">
       <button data-seite="uebersicht">Übersicht</button>
       <button data-seite="mitglieder">Mitglieder &amp; Deckel</button>
@@ -52,6 +54,7 @@
 <dialog id="dialog"><form method="dialog" id="dialog-form"></form></dialog>
 <div id="druck"></div>
 <div id="toast" class="toast" hidden></div>
+<script src="/design.js"></script>
 <script src="/admin.js"></script>
 </body>
 </html>

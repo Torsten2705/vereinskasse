@@ -141,6 +141,7 @@ BEGIN SELECT RAISE(ABORT, 'Protokoll ist unveränderbar.'); END;
 
 STANDARD_EINSTELLUNGEN = {
     "vereinsname": "Mein Verein e.V.",
+    "vereinsfarbe": "#386FB1",         # Hauptfarbe des Vereins (Kopfleiste, Knöpfe)
     "storno_minuten_selbst": "5",      # so lange darf ein Mitglied die eigene letzte Buchung stornieren
     "vier_augen_zahlung": "1",         # Vorstand darf eigene Zahlung nicht selbst bestätigen
     "kasse_timeout_sekunden": "20",    # automatische Abmeldung an der Kasse
@@ -345,6 +346,15 @@ def saldo(mitglied_id):
 
 
 # ---------------------------------------------------------------- Backup
+
+def logo_pfad():
+    """Pfad des hochgeladenen Vereinslogos (liegt bei den Daten, nicht im Code-Repository) oder None."""
+    for endung in ("png", "jpg", "webp"):
+        pfad = os.path.join(os.path.dirname(DB_PFAD), f"logo.{endung}")
+        if os.path.exists(pfad):
+            return pfad
+    return None
+
 
 def backup(ziel_ordner):
     os.makedirs(ziel_ordner, exist_ok=True)

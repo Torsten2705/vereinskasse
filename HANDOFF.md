@@ -39,6 +39,14 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 | Lager | Automatisch bei Verkauf/Storno. „Wareneingang scannen“ (+6/+12/+24, unbekannter Barcode → neuer Artikel), Inventur, Schwund |
 | Rechte | Admin: alles. Vorstand: Zahlungen, Artikel/Lager, Berichte, Storno, Gastzahlungen prüfen. Mitglieder/PIN-Reset/Einstellungen/Backup **nur Admin** |
 
+## Design (Vereinsdesign PBC Gelnhausen)
+
+- Der Verein ist der **PBC Gelnhausen e.V.** (Pool-Billard-Club). Vereinsfarben: Blau **#386FB1** und Weiß. Das Wappen ist ein blaues Schild mit Löwe, Lorbeer, Sternen und 8er-Kugel.
+- Kasse ist **hell** (weiße Karten auf hellblauem Grund). Startbildschirm und Kopfleisten in dunklem Vereinsblau mit diagonaler Trikot-Schärpe. Titel in Großbuchstaben mit schmaler Schrift. Bewusst **nicht** im früheren dunkel-grünen Standard-Look.
+- `static/design.js` (für Kasse und Verwaltung) setzt `--verein` aus der Einstellung `vereinsfarbe` und füllt alle `[data-wappen]`-Platzhalter mit dem Logo. Ohne Logo zeichnet es ein Ersatz-Wappen mit Initialen. Abstufungen per CSS `color-mix()`.
+- Das Logo lädt der Admin unter Einstellungen → Vereinsdesign hoch (PNG/JPG/WebP, max. 2 MB, **kein SVG** wegen möglicher Skripte). Es liegt als `daten/logo.png` und ist damit **nicht im öffentlichen Repo**. Ausgeliefert wird es unter `/logo`.
+- Das Logo stammt vom CueScore-Profil des Vereins. Der weiße Sechseck-Rand von CueScore gehört **nicht** zum Logo (Hinweis des Nutzers) und wurde entfernt (Hintergrund transparent gemacht und zugeschnitten). Auf dem echten System muss das Logo einmal in den Einstellungen hochgeladen werden.
+
 ## GoBD / Nachvollziehbarkeit
 
 - `journal`, `lagerbewegungen`, `protokoll`, `zahlung_pruefung` sind **append-only** (SQLite-Trigger blockieren UPDATE/DELETE).

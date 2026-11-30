@@ -1,123 +1,173 @@
+/* Vereinskasse – Kassenoberfläche im Vereinsdesign.
+   --verein wird beim Start aus den Einstellungen gesetzt (Standard: PBC-Blau #386FB1). */
 [hidden] { display: none !important; }
 :root {
-  --bg: #10151c; --flaeche: #19212b; --flaeche2: #222c38; --rand: #2e3a48;
-  --text: #eef2f6; --gedimmt: #93a1b1; --akzent: #2f9e6b; --akzent2: #38b87d;
-  --gefahr: #c94a4a; --warn: #d79a2b; --radius: 14px;
+  --verein: #386FB1;
+  --verein-dunkel: color-mix(in srgb, var(--verein) 70%, #0a1626);
+  --verein-hell: color-mix(in srgb, var(--verein) 12%, #fff);
+  --verein-mittel: color-mix(in srgb, var(--verein) 35%, #fff);
+  --grund: #eef3f9; --weiss: #fff; --text: #13233a; --gedimmt: #5d6f86; --rand: #d5dfeb;
+  --rot: #c62f3a; --gelb: #f2b705; --gruen: #1f8a4c;
+  --schrift-titel: "Roboto Condensed", "Arial Narrow", "Helvetica Neue", "Liberation Sans Narrow", Arial, sans-serif;
+  --radius: 10px;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-  font: 18px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; user-select: none; -webkit-user-select: none; }
+html, body { margin: 0; height: 100%; background: var(--grund); color: var(--text);
+  font: 18px/1.4 "Helvetica Neue", Arial, "Liberation Sans", sans-serif; user-select: none; -webkit-user-select: none; }
 #app { height: 100%; }
 .screen { display: none; height: 100%; flex-direction: column; }
 .screen.aktiv { display: flex; }
-h1 { font-size: 2.4rem; margin: 0 0 1rem; }
-h2 { font-size: 1.4rem; margin: 0 0 .75rem; }
-.gross { font-size: 1.6rem; margin: .5rem 0 2rem; }
+h1, h2, .titel { font-family: var(--schrift-titel); text-transform: uppercase; letter-spacing: .04em; font-weight: 800; }
+h1 { font-size: 2.6rem; margin: 0 0 .5rem; line-height: 1.05; }
+h2 { font-size: 1.3rem; margin: 0 0 .75rem; color: var(--verein-dunkel); }
+.gross { font-size: 1.5rem; margin: .5rem 0 1.5rem; font-weight: 600; }
 .hinweis { color: var(--gedimmt); font-size: .95rem; margin: .5rem 0; text-align: center; }
 .leer { color: var(--gedimmt); text-align: center; margin: 3rem 1rem; }
 .r { text-align: right; }
+.neg { color: var(--gruen); }
 
-.btn { border: 0; border-radius: var(--radius); padding: .9rem 1.4rem; font: inherit; font-weight: 600;
-  color: var(--text); background: var(--flaeche2); cursor: pointer; min-height: 56px; }
-.btn:active { transform: scale(.98); }
+/* ---------- Knöpfe */
+.btn { border: 2px solid transparent; border-radius: var(--radius); padding: .85rem 1.3rem; font: inherit; font-weight: 700;
+  cursor: pointer; min-height: 58px; font-family: var(--schrift-titel); text-transform: uppercase; letter-spacing: .05em; font-size: 1.05rem; }
+.btn:active { transform: translateY(1px); filter: brightness(.95); }
 .btn:disabled { opacity: .4; }
-.btn.primaer { background: var(--akzent); }
-.btn.gefahr { background: var(--gefahr); }
-.btn.sekundaer { background: var(--flaeche2); border: 1px solid var(--rand); }
-.btn.riesig { width: 100%; font-size: 1.5rem; min-height: 80px; }
-.btn.klein { min-height: 44px; padding: .5rem 1rem; }
+.btn.primaer { background: var(--verein); color: #fff; box-shadow: 0 3px 0 var(--verein-dunkel); }
+.btn.sekundaer { background: var(--weiss); color: var(--verein-dunkel); border-color: var(--verein-mittel); }
+.btn.gefahr { background: var(--weiss); color: var(--rot); border-color: color-mix(in srgb, var(--rot) 40%, #fff); }
+.btn.riesig { width: 100%; font-size: 1.45rem; min-height: 80px; }
+.btn.klein { min-height: 44px; padding: .45rem 1rem; }
+/* Knöpfe auf blauem Grund */
+.auf-blau .btn.sekundaer { background: transparent; color: #fff; border-color: rgba(255,255,255,.6); }
+.auf-blau .btn.gefahr { background: transparent; color: #fff; border-color: rgba(255,255,255,.6); }
+.auf-blau .btn.primaer { background: #fff; color: var(--verein-dunkel); box-shadow: 0 3px 0 rgba(0,0,0,.2); }
 
-.start { margin: auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: .75rem; padding: 2rem; }
-.start .btn { min-width: 420px; }
-.chip-icon { color: var(--akzent2); animation: puls 2s ease-in-out infinite; }
-.chip-icon.klein { animation: none; }
-@keyframes puls { 50% { opacity: .45; transform: scale(.96); } }
-.haken { font-size: 6rem; color: var(--akzent2); line-height: 1; }
+/* ---------- Wappen */
+.wappen { display: block; object-fit: contain; filter: drop-shadow(0 6px 14px rgba(0,0,0,.25)); }
+.wappen.gross { width: 210px; height: 250px; }
+.wappen.mittel { width: 110px; height: 130px; }
+.wappen.mini { width: 52px; height: 62px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.25)); }
+.wappen-ersatz text { font-family: var(--schrift-titel); font-weight: 800; }
 
-.numpad-wrap { margin: auto; width: 420px; display: flex; flex-direction: column; gap: .75rem; padding: 1rem; }
-.numpad-wrap h2 { text-align: center; margin: 0; }
-.np-anzeige { background: var(--flaeche); border: 1px solid var(--rand); border-radius: var(--radius);
-  font-size: 2.4rem; text-align: center; min-height: 76px; padding: .6rem; letter-spacing: .3rem; }
+/* ---------- Startbildschirm mit Trikot-Schärpe */
+.vereinsflaeche { position: relative; overflow: hidden; color: #fff;
+  background: linear-gradient(160deg, var(--verein) 0%, var(--verein-dunkel) 100%); }
+.vereinsflaeche::before { content: ""; position: absolute; inset: -20%; pointer-events: none;
+  background: linear-gradient(115deg, transparent 46%, rgba(255,255,255,.16) 46%, rgba(255,255,255,.16) 54%, transparent 54%),
+              linear-gradient(115deg, transparent 57%, rgba(255,255,255,.08) 57%, rgba(255,255,255,.08) 60%, transparent 60%); }
+.vereinsflaeche > * { position: relative; }
+/* Startbildschirm: dunkles Vereinsblau, damit das Wappen heraussticht; Schärpe in Vereinsfarbe */
+.startflaeche { background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--verein) 55%, #0b1a30) 0%, #0b1a30 75%); }
+.startflaeche::before {
+  background: linear-gradient(115deg, transparent 44%, color-mix(in srgb, var(--verein) 55%, transparent) 44%, color-mix(in srgb, var(--verein) 55%, transparent) 54%, transparent 54%),
+              linear-gradient(115deg, transparent 57%, rgba(255,255,255,.10) 57%, rgba(255,255,255,.10) 59.5%, transparent 59.5%); }
+.startflaeche .wappen.gross { filter: drop-shadow(0 0 30px color-mix(in srgb, var(--verein) 70%, transparent)) drop-shadow(0 10px 20px rgba(0,0,0,.45)); }
+.start { margin: auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: .6rem; padding: 2rem; }
+.start .btn { min-width: 440px; }
+.vereinsflaeche h1 { font-size: 3rem; text-shadow: 0 2px 10px rgba(0,0,0,.25); }
+.chip-zeile { display: flex; align-items: center; gap: .9rem; margin: 1.2rem 0 1.6rem; font-size: 1.5rem; font-weight: 700; }
+.chip-icon { color: #fff; animation: puls 2s ease-in-out infinite; display: grid; place-items: center; }
+.chip-icon.blau { color: var(--verein); animation: none; }
+@keyframes puls { 50% { opacity: .5; transform: scale(.93); } }
+.fusszeile { position: absolute; bottom: 1rem; left: 0; right: 0; text-align: center; font-size: .85rem; opacity: .7; letter-spacing: .1em; text-transform: uppercase; }
+
+/* ---------- Helle Dialog-Bildschirme (Nummernblock, Vorstand, Gast, Fertig) */
+.hell-wrap { margin: auto; display: flex; flex-direction: column; align-items: center; gap: .75rem; padding: 1.5rem; text-align: center; }
+.karte-weiss { background: var(--weiss); border-radius: 16px; padding: 1.6rem; border-top: 6px solid var(--verein);
+  box-shadow: 0 10px 30px rgba(19,35,58,.08); }
+.haken { width: 110px; height: 110px; border-radius: 50%; background: var(--verein); color: #fff; font-size: 4rem; line-height: 110px;
+  font-weight: 800; box-shadow: 0 0 0 10px var(--verein-hell); margin-bottom: 1rem; }
+
+/* ---------- Nummernblock */
+.numpad-wrap { margin: auto; width: 440px; display: flex; flex-direction: column; gap: .7rem; padding: 1rem; }
+.numpad-wrap h2 { text-align: center; margin: 0; font-size: 1.5rem; }
+.np-anzeige { background: var(--weiss); border: 2px solid var(--verein-mittel); border-radius: var(--radius);
+  font-size: 2.6rem; text-align: center; min-height: 80px; padding: .5rem; letter-spacing: .4rem; color: var(--verein-dunkel); font-weight: 700; }
 .numpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; }
-.numpad button { font: inherit; font-size: 2rem; font-weight: 600; min-height: 80px; border-radius: var(--radius);
-  border: 1px solid var(--rand); background: var(--flaeche2); color: var(--text); cursor: pointer; }
-.numpad button:active { background: var(--rand); }
-.numpad .np-ok { background: var(--akzent); border-color: var(--akzent); }
+.numpad button { font: inherit; font-family: var(--schrift-titel); font-size: 2.1rem; font-weight: 800; min-height: 82px; border-radius: var(--radius);
+  border: 0; background: var(--weiss); color: var(--verein-dunkel); cursor: pointer; box-shadow: 0 3px 0 var(--rand); }
+.numpad button:active { background: var(--verein-hell); transform: translateY(2px); box-shadow: 0 1px 0 var(--rand); }
+.numpad .np-ok { background: var(--verein); color: #fff; box-shadow: 0 3px 0 var(--verein-dunkel); font-size: 1.6rem; }
 .numpad .np-sonder { color: var(--gedimmt); }
 
-.kopf { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem 1.25rem;
-  background: var(--flaeche); border-bottom: 1px solid var(--rand); }
-.kopf .name { font-size: 1.6rem; font-weight: 700; }
-.kopf .saldo { color: var(--gedimmt); }
-.kopf .saldo strong { color: var(--text); }
-.kopf-btns { display: flex; gap: .6rem; flex-wrap: wrap; }
+/* ---------- Kopfleiste */
+.kopf { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .8rem 1.25rem; }
+.kopf-links { display: flex; align-items: center; gap: .9rem; }
+.kopf .name { font-family: var(--schrift-titel); font-size: 1.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; line-height: 1.1; }
+.kopf .saldo { opacity: .9; }
+.kopf .saldo strong { font-size: 1.15rem; }
+.kopf-btns { display: flex; gap: .55rem; flex-wrap: wrap; justify-content: flex-end; }
 
+/* ---------- Hauptbildschirm */
 .haupt { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; gap: 1rem; padding: 1rem; min-height: 0; }
-.warenkorb, .schnell { background: var(--flaeche); border: 1px solid var(--rand); border-radius: var(--radius);
-  padding: 1rem; display: flex; flex-direction: column; min-height: 0; }
+.warenkorb, .schnell { background: var(--weiss); border-radius: 14px; padding: 1rem 1.1rem; display: flex; flex-direction: column;
+  min-height: 0; border-top: 6px solid var(--verein); box-shadow: 0 6px 20px rgba(19,35,58,.06); }
 .wk-kopf { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
 #wk-liste { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
 #wk-liste li { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: .6rem;
-  padding: .55rem 0; border-bottom: 1px solid var(--rand); }
-#wk-liste .gast { font-size: .8rem; color: var(--warn); margin-left: .4rem; }
-#wk-liste .menge { display: flex; align-items: center; gap: .4rem; }
-#wk-liste .menge button, #wk-liste .weg { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--rand);
-  background: var(--flaeche2); color: var(--text); font-size: 1.3rem; cursor: pointer; }
-#wk-liste .weg { color: var(--gefahr); }
+  padding: .55rem 0; border-bottom: 1px solid var(--rand); font-weight: 600; }
+#wk-liste .gast { font-size: .75rem; color: #8a6400; background: #fff3cc; border-radius: 4px; padding: .05rem .35rem; margin-left: .4rem; }
+#wk-liste .menge { display: flex; align-items: center; gap: .45rem; }
+#wk-liste .menge button, #wk-liste .weg { width: 46px; height: 46px; border-radius: 8px; border: 2px solid var(--verein-mittel);
+  background: var(--weiss); color: var(--verein-dunkel); font-size: 1.4rem; font-weight: 800; cursor: pointer; }
+#wk-liste .weg { color: var(--rot); border-color: color-mix(in srgb, var(--rot) 30%, #fff); }
 #wk-liste .preis { min-width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }
-.wk-fuss { border-top: 1px solid var(--rand); padding-top: .75rem; }
-.summe { display: flex; justify-content: space-between; font-size: 1.5rem; margin-bottom: .75rem; }
-.schalter { display: flex; align-items: center; gap: .5rem; padding: .4rem .7rem; border-radius: 10px;
-  border: 1px solid var(--rand); cursor: pointer; }
-.schalter input { width: 24px; height: 24px; accent-color: var(--warn); }
-.schalter:has(input:checked) { border-color: var(--warn); color: var(--warn); }
+.wk-fuss { border-top: 2px solid var(--verein-hell); padding-top: .75rem; }
+.summe { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--schrift-titel); text-transform: uppercase;
+  font-size: 1.3rem; font-weight: 800; margin-bottom: .75rem; color: var(--verein-dunkel); }
+.summe strong { font-size: 2rem; color: var(--text); }
+.schalter { display: flex; align-items: center; gap: .5rem; padding: .45rem .75rem; border-radius: 8px;
+  border: 2px solid var(--rand); cursor: pointer; font-weight: 600; font-size: .95rem; }
+.schalter input { width: 24px; height: 24px; accent-color: var(--gelb); }
+.schalter:has(input:checked) { border-color: var(--gelb); background: #fff8dc; }
 
-.kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem; overflow-y: auto; }
-.kachel { background: var(--flaeche2); border: 1px solid var(--rand); border-radius: var(--radius); padding: .9rem;
-  text-align: left; color: var(--text); font: inherit; cursor: pointer; min-height: 90px; }
-.kachel:active { background: var(--rand); }
-.kachel b { display: block; font-size: 1.1rem; }
+.kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .65rem; overflow-y: auto; }
+.kachel { background: var(--verein-hell); border: 0; border-left: 6px solid var(--verein); border-radius: var(--radius);
+  padding: .9rem; text-align: left; color: var(--text); font: inherit; cursor: pointer; min-height: 92px; }
+.kachel:active { background: var(--verein-mittel); }
+.kachel b { display: block; font-family: var(--schrift-titel); text-transform: uppercase; font-size: 1.15rem; letter-spacing: .03em; }
 .kachel span { color: var(--gedimmt); font-size: .9rem; }
 
-.liste-wrap { flex: 1; overflow-y: auto; padding: 1rem; }
-.tabelle { width: 100%; border-collapse: collapse; }
-.tabelle th, .tabelle td { padding: .6rem .5rem; border-bottom: 1px solid var(--rand); text-align: left; }
-.tabelle th { color: var(--gedimmt); font-weight: 500; position: sticky; top: 0; background: var(--bg); }
-.tabelle td.r, .tabelle th.r { text-align: right; font-variant-numeric: tabular-nums; }
-.neg { color: var(--akzent2); }
-
-.toast { position: fixed; left: 50%; bottom: 2rem; transform: translateX(-50%); background: var(--gefahr);
-  color: #fff; padding: 1rem 1.6rem; border-radius: var(--radius); font-size: 1.2rem; font-weight: 600;
-  box-shadow: 0 8px 30px rgba(0,0,0,.4); max-width: 90vw; z-index: 10; }
-.toast.ok { background: var(--akzent); }
-.timeout { position: fixed; top: 1rem; left: 50%; transform: translateX(-50%); background: var(--warn); color: #111;
-  padding: .6rem 1.2rem; border-radius: 10px; font-weight: 700; z-index: 10; }
-
-@media (max-width: 900px) {
-  .haupt { grid-template-columns: 1fr; }
-  .start .btn, .numpad-wrap { min-width: 0; width: 100%; }
-}
-
-.gast-pin { font-size: 5rem; font-weight: 800; letter-spacing: 1.2rem; padding: 1rem 2rem 1rem 3.2rem;
-  background: var(--flaeche); border: 2px solid var(--akzent2); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
-.btn.klein-tab { min-height: 44px; padding: .4rem .9rem; font-size: .95rem; }
-
-.zeitraeume { display: flex; gap: .5rem; padding: .75rem 1rem 0; flex-wrap: wrap; }
-.zeitraeume button { font: inherit; font-weight: 600; padding: .7rem 1.1rem; min-height: 52px; border-radius: 999px;
-  border: 1px solid var(--rand); background: var(--flaeche2); color: var(--gedimmt); cursor: pointer; }
-.zeitraeume button.aktiv { background: var(--akzent); border-color: var(--akzent); color: #fff; }
+/* ---------- Konto */
+.zeitraeume { display: flex; gap: .5rem; padding: .9rem 1rem 0; flex-wrap: wrap; }
+.zeitraeume button { font: inherit; font-weight: 700; padding: .65rem 1.1rem; min-height: 52px; border-radius: 999px;
+  border: 2px solid var(--verein-mittel); background: var(--weiss); color: var(--verein-dunkel); cursor: pointer; }
+.zeitraeume button.aktiv { background: var(--verein); border-color: var(--verein); color: #fff; }
 .konto { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: 1rem; min-height: 0; }
-.konto-links, .konto-rechts { background: var(--flaeche); border: 1px solid var(--rand); border-radius: var(--radius);
-  padding: 1rem; overflow-y: auto; min-height: 0; }
+.konto-links, .konto-rechts { background: var(--weiss); border-radius: 14px; padding: 1rem 1.1rem; overflow-y: auto; min-height: 0;
+  border-top: 6px solid var(--verein); box-shadow: 0 6px 20px rgba(19,35,58,.06); }
 .kpi-zeile { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: .6rem; margin-bottom: 1.2rem; }
-.kpi { background: var(--flaeche2); border-radius: 10px; padding: .6rem .8rem; }
-.kpi span { display: block; color: var(--gedimmt); font-size: .85rem; }
-.kpi b { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.kpi { background: var(--verein-hell); border-radius: 8px; padding: .6rem .8rem; }
+.kpi span { display: block; color: var(--gedimmt); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+.kpi b { font-size: 1.2rem; font-variant-numeric: tabular-nums; color: var(--verein-dunkel); }
+.tabelle { width: 100%; border-collapse: collapse; }
+.tabelle th, .tabelle td { padding: .55rem .5rem; border-bottom: 1px solid var(--rand); text-align: left; }
+.tabelle th { color: var(--gedimmt); font-weight: 700; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+.tabelle td.r, .tabelle th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .tag { margin-bottom: 1rem; }
-.tag-kopf { display: flex; justify-content: space-between; color: var(--gedimmt); font-weight: 600;
-  border-bottom: 1px solid var(--rand); padding: .3rem 0; position: sticky; top: -1rem; background: var(--flaeche); }
+.tag-kopf { display: flex; justify-content: space-between; color: var(--verein-dunkel); font-weight: 800; font-size: .95rem;
+  border-bottom: 2px solid var(--verein-hell); padding: .35rem 0; position: sticky; top: -1rem; background: var(--weiss); }
 .tag-zeile { display: grid; grid-template-columns: 3.5rem 1fr auto; gap: .6rem; padding: .35rem 0; }
 .tag-zeile .uhr { color: var(--gedimmt); font-variant-numeric: tabular-nums; }
-.tag-zeile .betrag { text-align: right; font-variant-numeric: tabular-nums; }
+.tag-zeile .betrag { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 .tag-zeile.storno { color: var(--gedimmt); text-decoration: line-through; }
-@media (max-width: 900px) { .konto { grid-template-columns: 1fr; } }
+
+/* ---------- Gast-PIN */
+.gast-pin { font-family: var(--schrift-titel); font-size: 5.5rem; font-weight: 800; letter-spacing: 1.4rem; padding: .6rem 1.5rem .6rem 2.9rem;
+  background: var(--verein); color: #fff; border-radius: 16px; font-variant-numeric: tabular-nums; box-shadow: 0 6px 0 var(--verein-dunkel); }
+
+/* ---------- Meldungen */
+.toast { position: fixed; left: 50%; bottom: 2rem; transform: translateX(-50%); background: var(--rot);
+  color: #fff; padding: 1rem 1.6rem; border-radius: var(--radius); font-size: 1.2rem; font-weight: 700;
+  box-shadow: 0 8px 30px rgba(0,0,0,.25); max-width: 90vw; z-index: 10; }
+.toast.ok { background: var(--gruen); }
+.timeout { position: fixed; top: 1rem; left: 50%; transform: translateX(-50%); background: var(--gelb); color: #111;
+  padding: .6rem 1.2rem; border-radius: 8px; font-weight: 800; z-index: 10; }
+
+@media (max-width: 900px) {
+  .haupt, .konto { grid-template-columns: 1fr; }
+  .start .btn, .numpad-wrap { min-width: 0; width: 100%; }
+  .kopf { flex-direction: column; align-items: stretch; }
+}
+
+/* Kopfleiste: dunkler Verlauf ins Vereinsblau, damit das kleine Wappen heraussticht */
+.kopf.vereinsflaeche { background: linear-gradient(100deg, #0b1a30 0%, var(--verein-dunkel) 40%, var(--verein) 100%); }

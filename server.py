@@ -10,6 +10,7 @@ Verwaltung: http://<rechner>:8080/admin
 """
 
 import argparse
+import base64
 import csv
 import io
 import json
@@ -169,10 +170,16 @@ def ganzzahl(wert, name):
 
 # ---------------------------------------------------------------- Kasse
 
+def design():
+    pfad = db.logo_pfad()
+    return {"vereinsname": db.einstellung("vereinsname"), "farbe": db.einstellung("vereinsfarbe"),
+            "logo": f"/logo?v={int(os.path.getmtime(pfad))}" if pfad else None}
+
+
 @route("GET", "/api/kasse/info")
 def kasse_info(req):
     return {
-        "vereinsname": db.einstellung("vereinsname"),
+        **design(),
         "timeout": int(db.einstellung("kasse_timeout_sekunden")),
         "schnelltasten": db.q("""SELECT id, name, kategorie, preis_mitglied_cent, preis_gast_cent, bestand
                                  FROM artikel WHERE aktiv=1 AND schnelltaste=1 ORDER BY kategorie, name"""),
@@ -445,7 +452,7 @@ NUR_ADMIN = ("admin",)
 @route("GET", "/api/admin/status")
 def admin_status(req):
     return {"einrichtung_noetig": db.q1("SELECT COUNT(*) AS n FROM mitglieder WHERE rolle='admin'")["n"] == 0,
-            "vereinsname": db.einstellung("vereinsname")}
+            **design()}
 
 
 @route("POST", "/api/admin/einrichtung")
@@ -937,11 +944,54 @@ def admin_einstellungen_speichern(req):
         for k, v in req.json.items():
             if k not in db.STANDARD_EINSTELLUNGEN:
                 continue
+            if k == "vereinsfarbe" and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(v)):
+                raise Fehler(400, "Vereinsfarbe bitte als Farbcode wie #386FB1 angeben.")
             alt = c.execute("SELECT wert FROM einstellungen WHERE schluessel=?", (k,)).fetchone()
             if alt and alt["wert"] != str(v):
                 c.execute("UPDATE einstellungen SET wert=? WHERE schluessel=?", (str(v), k))
                 db.protokollieren(c, admin["id"], "einstellung_geaendert", {k: [alt["wert"], str(v)]})
     return {"ok": True}
+
+
+LOGO_TYPEN = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+LOGO_SIGNATUR = {"png": b"\x89PNG", "jpg": b"\xff\xd8\xff", "webp": b"RIFF"}
+
+
+@route("POST", "/api/admin/logo")
+def admin_logo(req):
+    """Logo als data-URL (PNG/JPG/WebP, max. 2 MB). SVG ist bewusst nicht erlaubt (könnte Skripte enthalten)."""
+    admin = sitzung(req, "admin", NUR_ADMIN)
+    treffer = re.fullmatch(r"data:(image/[a-z]+);base64,(.+)", req.json.get("daten") or "", re.S)
+    if not treffer or treffer.group(1) not in LOGO_TYPEN:
+        raise Fehler(400, "Bitte ein Bild als PNG, JPG oder WebP hochladen.")
+    endung = LOGO_TYPEN[treffer.group(1)]
+    try:
+        inhalt = base64.b64decode(treffer.group(2), validate=True)
+    except ValueError:
+        raise Fehler(400, "Bilddatei ist beschädigt.")
+    if len(inhalt) > 2_000_000:
+        raise Fehler(400, "Das Logo ist zu groß (max. 2 MB).")
+    if not inhalt.startswith(LOGO_SIGNATUR[endung]):
+        raise Fehler(400, "Die Datei ist kein gültiges Bild.")
+    alt = db.logo_pfad()
+    if alt:
+        os.remove(alt)
+    with open(os.path.join(os.path.dirname(db.DB_PFAD), f"logo.{endung}"), "wb") as f:
+        f.write(inhalt)
+    with db.Transaktion() as c:
+        db.protokollieren(c, admin["id"], "logo_geaendert", {"typ": endung, "bytes": len(inhalt)})
+    return {"ok": True, **design()}
+
+
+@route("POST", "/api/admin/logo-entfernen")
+def admin_logo_entfernen(req):
+    admin = sitzung(req, "admin", NUR_ADMIN)
+    alt = db.logo_pfad()
+    if alt:
+        os.remove(alt)
+        with db.Transaktion() as c:
+            db.protokollieren(c, admin["id"], "logo_entfernt", {})
+    return {"ok": True, **design()}
 
 
 @route("GET", "/api/admin/backup")
@@ -991,7 +1041,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json = {}
         if methode == "POST":
             laenge = int(self.headers.get("Content-Length") or 0)
-            if laenge > 1_000_000:
+            if laenge > 3_000_000:
                 return self._antwort(413, b'{"fehler":"Anfrage zu gross"}')
             roh = self.rfile.read(laenge) if laenge else b""
             try:
@@ -1017,6 +1067,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _statisch(self):
         pfad = urlparse(self.path).path
+        if pfad == "/logo":
+            logo = db.logo_pfad()
+            if not logo:
+                return self._antwort(404, b"", "text/plain")
+            with open(logo, "rb") as f:
+                return self._antwort(200, f.read(), mimetypes.guess_type(logo)[0] or "image/png",
+                                     {"Content-Security-Policy": "default-src 'none'"})
         if pfad in ("/", "/kasse"):
             pfad = "/kasse.html"
         elif pfad in ("/admin", "/admin/"):
