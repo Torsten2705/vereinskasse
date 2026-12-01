@@ -4,6 +4,20 @@ Stand: 01.12.2026 · Repository: https://github.com/Torsten2705/vereinskasse (ö
 
 Diese Datei ist der Einstieg für die nächste Arbeitssitzung (Mensch oder Claude). Zuerst diese Datei lesen, dann `README.md`.
 
+## Aktueller Stand (01.12.2026, Abend)
+
+- **Code:** vollständig auf GitHub (`main`). Alle Funktionen aus diesem Dokument sind eingebaut und per API-Test sowie im Browser geprüft.
+  Nicht mit echter Hardware getestet (Scanner, Chip-Leser, Bondrucker, Etiketten).
+- **Billardtisch-Zeitabrechnung:** vom Nutzer bewusst zurückgestellt.
+- **Präsentation für den Vorstand:** Folien-Artifact https://claude.ai/artifact/Rk9uBBFLZDYLnt53b6WvVy (18 Folien,
+  PBC-Design, Sprechernotizen, Bildschirmfotos aus der Demo). Privat, bis der Nutzer sie über *Teilen* freigibt.
+  Platzhalter `[€__]`, `[__]`, `[Datum]` auf den Folien „Technik und Kosten“ und „Nächste Schritte“ sind noch offen.
+- **Dateien beim Nutzer:** `~/Desktop/Claude Sitzungen/` enthält
+  `2026-11-30 Handoff Vereinskasse PBC.md` (Kopie dieser Datei), `2026-11-30 Vereinskasse Präsentation Vorstand.pdf`
+  (Stand 18 Folien) und `PBC Gelnhausen Logo.png` (freigestelltes Logo zum Hochladen unter Einstellungen → Vereinsdesign).
+- **Nächster sinnvoller Schritt:** mit dem Vorstand die Entscheidungen klären (TSE, Budget, Preise/Altersgrenzen,
+  Rollen, Abrechnung/Limit, Start), dann Hardware beschaffen und auf dem Raspberry Pi einrichten (siehe README).
+
 ## Worum es geht
 
 Abrechnungs-App für einen Verein. Mitglieder melden sich am Tresen per Chip (RFID) oder 4-stelliger PIN an,
