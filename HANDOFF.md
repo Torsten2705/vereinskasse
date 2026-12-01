@@ -15,7 +15,7 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 - **Python 3.9+, nur Standardbibliothek**, kein pip. Webserver `http.server` + SQLite. Ziel: Raspberry Pi oder Mini-PC mit Touchscreen.
 - `server.py`: Router (`@route`), alle API-Endpunkte (`/api/kasse/*`, `/api/admin/*`), statische Dateien.
 - `db.py`: Schema und Migrationen (in `conn()`), Hashkette, PIN-HMAC, Gastzugänge, Backups, Demo-Daten.
-- `static/kasse.*`: Kassenoberfläche (Touch, dunkel). `static/admin.*`: Verwaltung (hell).
+- `static/kasse.*`: Kassenoberfläche (Touch, hell im Vereinsdesign). `static/admin.*`: Verwaltung. `static/design.js`: Vereinsfarbe und Wappen für beide.
 - Start: `python3 server.py [--demo] [--port 8080]`. Die Datenbank liegt in `daten/vereinskasse.db` (Pfad per Umgebungsvariable `VEREINSKASSE_DB` änderbar).
 - `daten/` ist per `.gitignore` ausgeschlossen (DB, `pin.key`, Backups). **Niemals einchecken.**
 - Scanner und Chip-Leser arbeiten als USB-Tastatur (HID): Code + Enter. Die Kasse fängt das global per `keydown` ab.
