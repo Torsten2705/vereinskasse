@@ -60,10 +60,14 @@
         <div class="wk-kopf">
           <h2>Warenkorb</h2>
           <label class="schalter" id="gast-schalter"><input type="checkbox" id="gast-toggle"><span>Für einen Gast (Gastpreis)</span></label>
+          <label class="schalter bewirtung" id="bewirtung-schalter" hidden><input type="checkbox" id="bewirtung-toggle"><span>Bewirtung auf</span>
+            <select id="bewirtung-konto"></select></label>
         </div>
         <ul id="wk-liste"></ul>
         <p id="wk-leer" class="leer">Barcode scannen oder rechts einen Artikel antippen.</p>
         <div class="wk-fuss">
+          <div class="wk-aktionen"><button class="btn sekundaer klein" data-aktion="runde" id="btn-runde" disabled>Runde ausgeben</button>
+            <span id="runde-info" class="runde-info"></span></div>
           <div class="summe">Summe <strong id="wk-summe">0,00 €</strong></div>
           <button class="btn primaer riesig" data-aktion="buchen" id="btn-buchen" disabled>Auf meinen Deckel buchen</button>
           <p class="hinweis">Tipp: Chip erneut vorhalten = buchen &amp; abmelden</p>
@@ -143,12 +147,14 @@
       <div class="haken">✓</div>
       <h1 id="f-titel">Gebucht</h1>
       <p class="gross" id="f-text"></p>
+      <button class="btn sekundaer" data-aktion="beleg-drucken" id="f-beleg" hidden>Beleg drucken</button>
     </div>
   </section>
 
   <div id="toast" class="toast" hidden></div>
   <div id="timeout-hinweis" class="timeout" hidden></div>
 </div>
+<div id="beleg" class="beleg" aria-hidden="true"></div>
 <script src="/design.js"></script>
 <script src="/kasse.js"></script>
 </body>

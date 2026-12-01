@@ -18,9 +18,11 @@ import mimetypes
 import os
 import re
 import secrets
+import smtplib
 import threading
 import time
 from datetime import datetime, timedelta
+from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -28,7 +30,7 @@ import db
 
 BASIS = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASIS, "static")
-BACKUP_ORDNER = os.path.join(BASIS, "daten", "backups")
+BACKUP_ORDNER = os.path.join(os.path.dirname(db.DB_PFAD), "backups")
 
 SITZUNGEN = {}           # token -> {"mitglied_id", "art": "kasse"|"admin", "ablauf"}
 SITZUNG_LOCK = threading.Lock()
@@ -57,7 +59,47 @@ def euro(cent):
 
 def mitglied_oeffentlich(m):
     return {"id": m["id"], "mitgliedsnr": m["mitgliedsnr"], "vorname": m["vorname"], "nachname": m["nachname"],
-            "rolle": m["rolle"], "pin_gesetzt": bool(m["pin_hash"]) and not m["pin_temporaer"]}
+            "rolle": m["rolle"], "pin_gesetzt": bool(m["pin_hash"]) and not m["pin_temporaer"],
+            "alter": alter_von(m.get("geburtsdatum")), "limit_cent": deckel_limit(m)}
+
+
+def alter_von(geburtsdatum):
+    """Alter in Jahren aus JJJJ-MM-TT, oder None wenn unbekannt."""
+    if not geburtsdatum:
+        return None
+    try:
+        g = datetime.strptime(geburtsdatum, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    h = datetime.now().date()
+    return h.year - g.year - ((h.month, h.day) < (g.month, g.day))
+
+
+def deckel_limit(m):
+    """Höchstbetrag des offenen Deckels in Cent, oder None für kein Limit (Vereinskonten haben nie eins)."""
+    if m.get("rolle") == "konto":
+        return None
+    if m.get("deckel_limit_cent") is not None:
+        return m["deckel_limit_cent"] or None
+    try:
+        standard = round(float(str(db.einstellung("deckel_limit_euro")).replace(",", ".")) * 100)
+    except ValueError:
+        standard = 0
+    return standard or None
+
+
+def jugendschutz_pruefen(m, artikel):
+    grenze = artikel["altersgrenze"] or 0
+    alter = alter_von(m.get("geburtsdatum"))
+    if grenze and alter is not None and alter < grenze:
+        raise Fehler(403, f"Jugendschutz: „{artikel['name']}“ gibt es erst ab {grenze} Jahren.")
+
+
+# Was als Umsatz zählt: Verkäufe und deren Stornos (immer mit Artikel), nicht an Vereinskonten (= Bewirtung)
+UMSATZ = ("j.typ IN ('verkauf','storno') AND j.artikel_id IS NOT NULL "
+          "AND j.mitglied_id NOT IN (SELECT id FROM mitglieder WHERE rolle='konto')")
+BEWIRTUNG = ("j.typ IN ('verkauf','storno') AND j.artikel_id IS NOT NULL "
+             "AND j.mitglied_id IN (SELECT id FROM mitglieder WHERE rolle='konto')")
 
 
 def sitzung_anlegen(mitglied_id, art):
@@ -137,7 +179,7 @@ def anmelden(daten, rollen=None):
         if not m or (m["rolle"] == "gast" and not m["ausgegeben_von"]):
             pin_fehlversuch()
             raise Fehler(401, "PIN unbekannt.")
-    if not m["aktiv"]:
+    if not m["aktiv"] or m["rolle"] == "konto" or m["ausgetreten_am"]:
         raise Fehler(403, "Zugang ist deaktiviert.")
     if rollen and m["rolle"] not in rollen:
         raise Fehler(403, "Nur für Vorstand/Admin.")
@@ -181,6 +223,8 @@ def kasse_info(req):
     return {
         **design(),
         "timeout": int(db.einstellung("kasse_timeout_sekunden")),
+        "beleg_modus": db.einstellung("beleg_modus"),
+        "vereinskonten": db.q("SELECT id, vorname, nachname FROM mitglieder WHERE rolle='konto' AND aktiv=1 ORDER BY mitgliedsnr"),
         "schnelltasten": db.q("""SELECT id, name, kategorie, preis_mitglied_cent, preis_gast_cent, bestand
                                  FROM artikel WHERE aktiv=1 AND schnelltaste=1 ORDER BY kategorie, name"""),
     }
@@ -191,7 +235,7 @@ def kasse_login(req):
     m = anmelden(req.json)
     token = sitzung_anlegen(m["id"], "kasse")
     return {"token": token, "mitglied": mitglied_oeffentlich(m), "saldo_cent": db.saldo(m["id"]),
-            "pin_setzen": (not m["pin_hash"]) or bool(m["pin_temporaer"])}
+            "pin_setzen": m["rolle"] != "gast" and ((not m["pin_hash"]) or bool(m["pin_temporaer"]))}
 
 
 @route("POST", "/api/kasse/logout")
@@ -226,6 +270,7 @@ def kasse_scan(req):
     code = (req.json.get("code") or "").strip()
     a = db.q1("SELECT * FROM artikel WHERE barcode=? AND aktiv=1", (code,))
     if a:
+        jugendschutz_pruefen(m, a)
         return {"typ": "artikel", "artikel": a}
     if m["chip_uid"] and code == m["chip_uid"]:
         return {"typ": "eigener_chip"}
@@ -234,30 +279,75 @@ def kasse_scan(req):
     raise Fehler(404, f"Unbekannter Barcode: {code}")
 
 
+def beleg_daten(bon_nr, titel="Beleg"):
+    """Daten für einen gedruckten Beleg zu einer Bon-Nummer (Verkäufe) inkl. MwSt-Aufteilung."""
+    zeilen = db.q("""SELECT j.*, m.vorname, m.nachname, m.mitgliedsnr FROM journal j JOIN mitglieder m ON m.id=j.mitglied_id
+                     WHERE j.bon_nr=? ORDER BY j.id""", (bon_nr,))
+    mwst = {}
+    for z in zeilen:
+        if z["mwst_satz"] is not None:
+            mwst[z["mwst_satz"]] = mwst.get(z["mwst_satz"], 0) + z["betrag_cent"]
+    return {"titel": titel, "vereinsname": db.einstellung("vereinsname"), "bon_nr": bon_nr,
+            "zeit": zeilen[0]["zeit"] if zeilen else db.jetzt(),
+            "kunde": f"{zeilen[0]['vorname']} {zeilen[0]['nachname']} ({zeilen[0]['mitgliedsnr']})" if zeilen else "",
+            "positionen": [{"name": z["artikelname"], "menge": z["menge"], "einzel_cent": z["einzelpreis_cent"],
+                            "betrag_cent": z["betrag_cent"], "mwst": z["mwst_satz"], "gast": z["gastpreis"]} for z in zeilen],
+            "summe_cent": sum(z["betrag_cent"] for z in zeilen),
+            "mwst": [{"satz": k, "brutto_cent": v, "steuer_cent": v - round(v / (1 + k / 100))} for k, v in sorted(mwst.items())],
+            "notiz": zeilen[0]["notiz"] if zeilen else None}
+
+
 @route("POST", "/api/kasse/buchen")
 def kasse_buchen(req):
     m = sitzung(req, "kasse")
     positionen = req.json.get("positionen") or []
     if not positionen:
         raise Fehler(400, "Keine Artikel im Warenkorb.")
+    runde = ganzzahl(req.json.get("runde") or 1, "Runde")
+    if not 1 <= runde <= 50:
+        raise Fehler(400, "Eine Runde ist für 1 bis 50 Personen möglich.")
+    # Bewirtung: Vorstand/Admin bucht auf ein Vereinskonto statt auf den eigenen Deckel
+    konto = None
+    if req.json.get("konto_id"):
+        if m["rolle"] not in ("vorstand", "admin"):
+            raise Fehler(403, "Nur Vorstand und Admin dürfen auf ein Vereinskonto buchen.")
+        konto = db.q1("SELECT * FROM mitglieder WHERE id=? AND rolle='konto' AND aktiv=1", (req.json["konto_id"],))
+        if not konto:
+            raise Fehler(404, "Vereinskonto nicht gefunden.")
+    ziel = konto or m
+    notiz = []
+    if konto:
+        notiz.append(f"Bewirtung, gebucht von {m['vorname']} {m['nachname']}")
+    if runde > 1:
+        notiz.append(f"Runde für {runde} Personen")
     bon = datetime.now().strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
     summe = 0
     with db.Transaktion() as c:
         for p in positionen:
             menge = ganzzahl(p.get("menge"), "Menge")
-            if menge < 1 or menge > 99:
+            if menge < 1 or menge > 500:
                 raise Fehler(400, "Ungültige Menge.")
             a = c.execute("SELECT * FROM artikel WHERE id=? AND aktiv=1", (p.get("artikel_id"),)).fetchone()
             if not a:
                 raise Fehler(404, "Artikel nicht gefunden.")
-            gast = 1 if (p.get("gast") or m["rolle"] == "gast") else 0
+            jugendschutz_pruefen(m, dict(a))
+            gast = 0 if konto else (1 if (p.get("gast") or m["rolle"] == "gast") else 0)
             preis = a["preis_gast_cent"] if gast else a["preis_mitglied_cent"]
-            jid = db.journal_buchen(c, typ="verkauf", bon_nr=bon, mitglied_id=m["id"], artikel_id=a["id"],
+            jid = db.journal_buchen(c, typ="verkauf", bon_nr=bon, mitglied_id=ziel["id"], artikel_id=a["id"],
                                     artikelname=a["name"], menge=menge, einzelpreis_cent=preis, gastpreis=gast,
-                                    mwst_satz=a["mwst_satz"], betrag_cent=preis * menge, erfasst_von=m["id"])
+                                    mwst_satz=a["mwst_satz"], betrag_cent=preis * menge, erfasst_von=m["id"],
+                                    notiz="; ".join(notiz) or None)
             db.lager_bewegen(c, a["id"], -menge, "verkauf", m["id"], jid)
             summe += preis * menge
-    return {"ok": True, "bon_nr": bon, "summe_cent": summe, "saldo_cent": db.saldo(m["id"])}
+        limit = deckel_limit(dict(ziel))
+        if limit is not None:
+            neu = c.execute("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM journal WHERE mitglied_id=?", (ziel["id"],)).fetchone()["s"]
+            if neu > limit:
+                raise Fehler(409, f"Deckel-Limit von {euro(limit)} € wäre überschritten (offen danach {euro(neu)} €). "
+                                  "Bitte zuerst bezahlen.")
+    return {"ok": True, "bon_nr": bon, "summe_cent": summe, "saldo_cent": db.saldo(m["id"]),
+            "konto": f"{konto['vorname']} {konto['nachname']}" if konto else None,
+            "beleg": beleg_daten(bon, "Bewirtungsbeleg" if konto else "Beleg")}
 
 
 def offene_positionen_von_bon(bon_nr):
@@ -300,7 +390,8 @@ def konto_zeitraum(mitglied_id, zeitraum, von=None, bis=None):
                         FROM journal WHERE mitglied_id=? AND substr(zeit,1,10) BETWEEN ? AND ? ORDER BY id DESC""",
                      (mitglied_id, von, bis))
     artikel = db.q("""SELECT artikelname, gastpreis, SUM(menge) AS menge, SUM(betrag_cent) AS betrag_cent
-                      FROM journal WHERE mitglied_id=? AND typ IN ('verkauf','storno') AND substr(zeit,1,10) BETWEEN ? AND ?
+                      FROM journal WHERE mitglied_id=? AND typ IN ('verkauf','storno') AND artikel_id IS NOT NULL
+                        AND substr(zeit,1,10) BETWEEN ? AND ?
                       GROUP BY artikelname, gastpreis HAVING SUM(menge) <> 0 ORDER BY SUM(betrag_cent) DESC""",
                    (mitglied_id, von, bis))
     return {"zeitraum": zeitraum, "von": von, "bis": bis, "buchungen": buchungen, "artikel": artikel,
@@ -319,7 +410,7 @@ def kasse_konto(req):
         storno_moeglich = datetime.fromisoformat(letzte["zeit"]) > grenze and bool(offene_positionen_von_bon(letzte["bon_nr"]))
     buchungen = z.pop("buchungen")
     return {"saldo_cent": db.saldo(m["id"]), "buchungen": buchungen, "storno_moeglich": storno_moeglich,
-            "ist_gast": m["rolle"] == "gast", **z}
+            "ist_gast": m["rolle"] == "gast", "limit_cent": deckel_limit(m), **z}
 
 
 # ---------------------------------------------------------------- Gäste
@@ -382,6 +473,22 @@ def storno_buchen(c, zeile, benutzer_id, grund):
         return db.journal_buchen(c, typ="zahlung_storno", mitglied_id=zeile["mitglied_id"],
                                  betrag_cent=-zeile["betrag_cent"], zahlart=zeile["zahlart"],
                                  erfasst_von=benutzer_id, bestaetigt_von=benutzer_id, bezug_id=zeile["id"], notiz=grund)
+    if zeile["typ"] == "startgeld":
+        if c.execute("SELECT 1 FROM journal WHERE bezug_id=? AND typ='storno'", (zeile["id"],)).fetchone():
+            raise Fehler(409, "Dieses Startgeld wurde bereits storniert.")
+        return db.journal_buchen(c, typ="storno", bon_nr=zeile["bon_nr"], mitglied_id=zeile["mitglied_id"],
+                                 artikelname=zeile["artikelname"], betrag_cent=-zeile["betrag_cent"],
+                                 erfasst_von=benutzer_id, bezug_id=zeile["id"], notiz=grund)
+    if zeile["typ"] == "gutschrift":
+        # Eine Gutschrift besteht aus zwei Zeilen (Mitglied und Vereinskonto): beide stornieren
+        jid = None
+        for z in c.execute("SELECT * FROM journal WHERE bon_nr=? AND typ='gutschrift'", (zeile["bon_nr"],)).fetchall():
+            if c.execute("SELECT 1 FROM journal WHERE bezug_id=? AND typ='storno'", (z["id"],)).fetchone():
+                raise Fehler(409, "Diese Gutschrift wurde bereits storniert.")
+            jid = db.journal_buchen(c, typ="storno", bon_nr=z["bon_nr"], mitglied_id=z["mitglied_id"],
+                                    artikelname=z["artikelname"], betrag_cent=-z["betrag_cent"],
+                                    erfasst_von=benutzer_id, bezug_id=z["id"], notiz=grund)
+        return jid
     raise Fehler(400, "Stornobuchungen können nicht storniert werden.")
 
 
@@ -439,8 +546,13 @@ def kasse_bezahlen(req):
         with db.Transaktion() as c:
             gast_freigeben(c, m["id"], bestaetiger["id"])
         beendet = True
+    quittung = {"titel": "Quittung", "vereinsname": db.einstellung("vereinsname"), "bon_nr": f"Z{jid}", "zeit": db.jetzt(),
+                "kunde": f"{m['vorname']} {m['nachname']} ({m['mitgliedsnr']})",
+                "positionen": [{"name": "Barzahlung auf den Deckel", "menge": None, "einzel_cent": None, "betrag_cent": betrag, "mwst": None}],
+                "summe_cent": betrag, "mwst": [], "notiz": f"Bestätigt von {bestaetiger['vorname']} {bestaetiger['nachname']}. "
+                         + (f"Guthaben danach: {euro(-saldo)} €" if saldo < 0 else f"Offen danach: {euro(saldo)} €")}
     return {"ok": True, "journal_id": jid, "saldo_cent": saldo, "gast_beendet": beendet, "pruefung_offen": braucht_pruefung,
-            "bestaetigt_von": f"{bestaetiger['vorname']} {bestaetiger['nachname']}"}
+            "bestaetigt_von": f"{bestaetiger['vorname']} {bestaetiger['nachname']}", "quittung": quittung}
 
 
 # ---------------------------------------------------------------- Verwaltung
@@ -519,10 +631,16 @@ def admin_dashboard(req):
     heute = datetime.now().strftime("%Y-%m-%d")
     monat = datetime.now().strftime("%Y-%m")
     return {
-        "offene_forderungen_cent": db.q1("""SELECT COALESCE(SUM(s),0) AS s FROM (SELECT SUM(betrag_cent) AS s FROM journal
-                                            GROUP BY mitglied_id HAVING s > 0)""")["s"],
-        "umsatz_heute_cent": db.q1("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM journal WHERE typ IN ('verkauf','storno') AND substr(zeit,1,10)=?", (heute,))["s"],
-        "umsatz_monat_cent": db.q1("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM journal WHERE typ IN ('verkauf','storno') AND substr(zeit,1,7)=?", (monat,))["s"],
+        "offene_forderungen_cent": db.q1("""SELECT COALESCE(SUM(s),0) AS s FROM (SELECT SUM(j.betrag_cent) AS s FROM journal j
+                                            JOIN mitglieder m ON m.id=j.mitglied_id WHERE m.rolle<>'konto'
+                                            GROUP BY j.mitglied_id HAVING s > 0)""")["s"],
+        "umsatz_heute_cent": db.q1(f"SELECT COALESCE(SUM(j.betrag_cent),0) AS s FROM journal j WHERE {UMSATZ} AND substr(j.zeit,1,10)=?", (heute,))["s"],
+        "umsatz_monat_cent": db.q1(f"SELECT COALESCE(SUM(j.betrag_cent),0) AS s FROM journal j WHERE {UMSATZ} AND substr(j.zeit,1,7)=?", (monat,))["s"],
+        "bewirtung_monat_cent": db.q1(f"SELECT COALESCE(SUM(j.betrag_cent),0) AS s FROM journal j WHERE {BEWIRTUNG} AND substr(j.zeit,1,7)=?", (monat,))["s"],
+        "barkasse_soll_cent": kassenbestand(),
+        "letzter_abschluss": db.q1("SELECT zeit, ist_cent, differenz_cent FROM kassenabschluss ORDER BY id DESC LIMIT 1"),
+        "ueber_limit": [m for m in mitglieder_mit_saldo() if m["limit_cent"] is not None and m["saldo_cent"] > m["limit_cent"]],
+        "backup_extern": {"ziel": db.einstellung("backup_ziel"), "zuletzt": db.einstellung("backup_extern_zuletzt")},
         "zahlungen_monat_cent": -db.q1("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM journal WHERE typ IN ('zahlung','zahlung_storno') AND substr(zeit,1,7)=?", (monat,))["s"],
         "mindestbestand": db.q("SELECT id, name, bestand, mindestbestand FROM artikel WHERE aktiv=1 AND bestand <= mindestbestand ORDER BY bestand"),
         "pruefung_offen": db.q(OFFENE_PRUEFUNGEN),
@@ -533,15 +651,24 @@ def admin_dashboard(req):
 
 # --- Mitglieder
 
+def mitglieder_mit_saldo():
+    liste = db.q("""SELECT m.id, m.mitgliedsnr, m.vorname, m.nachname, m.chip_uid, m.rolle, m.aktiv,
+                          (m.pin_hash IS NOT NULL) AS pin_gesetzt, m.pin_temporaer, m.gesperrt_bis,
+                          m.gast_pin, m.ausgegeben_am, v.vorname AS von_vorname, v.nachname AS von_nachname,
+                          m.geburtsdatum, m.email, m.deckel_limit_cent, m.ausgetreten_am,
+                          COALESCE((SELECT SUM(betrag_cent) FROM journal j WHERE j.mitglied_id=m.id),0) AS saldo_cent
+                   FROM mitglieder m LEFT JOIN mitglieder v ON v.id=m.ausgegeben_von
+                   ORDER BY m.rolle='gast', m.rolle='konto', m.nachname, m.vorname""")
+    for m in liste:
+        m["alter"] = alter_von(m["geburtsdatum"])
+        m["limit_cent"] = deckel_limit(m)
+    return liste
+
+
 @route("GET", "/api/admin/mitglieder")
 def admin_mitglieder(req):
     sitzung(req, "admin", VERWALTUNG)
-    return db.q("""SELECT m.id, m.mitgliedsnr, m.vorname, m.nachname, m.chip_uid, m.rolle, m.aktiv,
-                          (m.pin_hash IS NOT NULL) AS pin_gesetzt, m.pin_temporaer, m.gesperrt_bis,
-                          m.gast_pin, m.ausgegeben_am, v.vorname AS von_vorname, v.nachname AS von_nachname,
-                          COALESCE((SELECT SUM(betrag_cent) FROM journal j WHERE j.mitglied_id=m.id),0) AS saldo_cent
-                   FROM mitglieder m LEFT JOIN mitglieder v ON v.id=m.ausgegeben_von
-                   ORDER BY m.rolle='gast', m.nachname, m.vorname""")
+    return mitglieder_mit_saldo()
 
 
 @route("POST", "/api/admin/gaeste")
@@ -571,11 +698,22 @@ def mitglied_daten(d):
         "chip_uid": (d.get("chip_uid") or "").strip() or None,
         "rolle": d.get("rolle") or "mitglied",
         "aktiv": 1 if d.get("aktiv", True) else 0,
+        "geburtsdatum": (d.get("geburtsdatum") or "").strip() or None,
+        "email": (d.get("email") or "").strip() or None,
+        "deckel_limit_cent": cent(d["deckel_limit"]) if str(d.get("deckel_limit") or "").strip() else None,
     }
     if not (daten["mitgliedsnr"] and daten["vorname"] and daten["nachname"]):
         raise Fehler(400, "Mitgliedsnummer, Vor- und Nachname sind Pflicht.")
-    if daten["rolle"] not in ("mitglied", "gast", "vorstand", "admin"):
+    if daten["rolle"] not in ("mitglied", "gast", "vorstand", "admin", "konto"):
         raise Fehler(400, "Ungültige Rolle.")
+    if daten["geburtsdatum"] and alter_von(daten["geburtsdatum"]) is None:
+        raise Fehler(400, "Geburtsdatum bitte als Datum angeben.")
+    if daten["email"] and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", daten["email"]):
+        raise Fehler(400, "Die E-Mail-Adresse sieht ungültig aus.")
+    if daten["deckel_limit_cent"] is not None and daten["deckel_limit_cent"] < 0:
+        raise Fehler(400, "Das Deckel-Limit darf nicht negativ sein.")
+    if daten["rolle"] == "konto":
+        daten["chip_uid"] = None
     if daten["chip_uid"] and db.q1("SELECT 1 FROM artikel WHERE barcode=?", (daten["chip_uid"],)):
         raise Fehler(400, "Diese Chip-Nummer ist bereits als Artikel-Barcode vergeben.")
     return daten
@@ -587,9 +725,9 @@ def admin_mitglied_neu(req):
     d = mitglied_daten(req.json)
     try:
         with db.Transaktion() as c:
-            cur = c.execute("""INSERT INTO mitglieder(mitgliedsnr, vorname, nachname, chip_uid, rolle, aktiv, erstellt_am)
-                               VALUES (?,?,?,?,?,?,?)""",
-                            (d["mitgliedsnr"], d["vorname"], d["nachname"], d["chip_uid"], d["rolle"], d["aktiv"], db.jetzt()))
+            cols = list(d)
+            cur = c.execute(f"INSERT INTO mitglieder({','.join(cols)}, erstellt_am) VALUES ({','.join('?' * len(cols))}, ?)",
+                            [d[k] for k in cols] + [db.jetzt()])
             db.protokollieren(c, admin["id"], "mitglied_angelegt", dict(d, id=cur.lastrowid))
     except db.sqlite3.IntegrityError:
         raise Fehler(409, "Mitgliedsnummer oder Chip ist bereits vergeben.")
@@ -599,7 +737,7 @@ def admin_mitglied_neu(req):
 @route("POST", r"/api/admin/mitglieder/(\d+)")
 def admin_mitglied_aendern(req, mid):
     admin = sitzung(req, "admin", NUR_ADMIN)
-    alt = db.q1("SELECT mitgliedsnr, vorname, nachname, chip_uid, rolle, aktiv FROM mitglieder WHERE id=?", (mid,))
+    alt = db.q1("SELECT mitgliedsnr, vorname, nachname, chip_uid, rolle, aktiv, geburtsdatum, email, deckel_limit_cent FROM mitglieder WHERE id=?", (mid,))
     if not alt:
         raise Fehler(404, "Mitglied nicht gefunden.")
     d = mitglied_daten(req.json)
@@ -607,8 +745,7 @@ def admin_mitglied_aendern(req, mid):
         raise Fehler(400, "Sie können sich nicht selbst die Admin-Rolle entziehen oder deaktivieren.")
     try:
         with db.Transaktion() as c:
-            c.execute("""UPDATE mitglieder SET mitgliedsnr=?, vorname=?, nachname=?, chip_uid=?, rolle=?, aktiv=? WHERE id=?""",
-                      (d["mitgliedsnr"], d["vorname"], d["nachname"], d["chip_uid"], d["rolle"], d["aktiv"], mid))
+            c.execute(f"UPDATE mitglieder SET {', '.join(k + '=?' for k in d)} WHERE id=?", [d[k] for k in d] + [mid])
             aenderung = {k: [alt[k], d[k]] for k in d if alt[k] != d[k]}
             if aenderung:
                 db.protokollieren(c, admin["id"], "mitglied_geaendert", {"id": int(mid), "aenderung": aenderung})
@@ -662,7 +799,10 @@ def artikel_daten(d):
         "mindestbestand": ganzzahl(d.get("mindestbestand") or 0, "Mindestbestand"),
         "schnelltaste": 1 if d.get("schnelltaste") else 0,
         "aktiv": 1 if d.get("aktiv", True) else 0,
+        "altersgrenze": ganzzahl(d.get("altersgrenze") or 0, "Altersgrenze"),
     }
+    if daten["altersgrenze"] not in (0, 16, 18):
+        raise Fehler(400, "Altersgrenze bitte 0, 16 oder 18.")
     if not daten["name"]:
         raise Fehler(400, "Name ist Pflicht.")
     if daten["preis_mitglied_cent"] < 0 or daten["preis_gast_cent"] < 0:
@@ -815,20 +955,31 @@ def admin_storno(req):
 # --- Berichte, Export, Protokoll
 
 def bericht_daten(von, bis):
-    zeitraum = "substr(zeit,1,10) >= ? AND substr(zeit,1,10) <= ?"
+    zr = "substr(j.zeit,1,10) >= ? AND substr(j.zeit,1,10) <= ?"
     return {
         "von": von, "bis": bis, "vereinsname": db.einstellung("vereinsname"),
         "erstellt": db.jetzt(),
-        "artikel": db.q(f"""SELECT artikelname, mwst_satz, gastpreis, SUM(menge) AS menge, SUM(betrag_cent) AS betrag_cent
-                            FROM journal WHERE typ IN ('verkauf','storno') AND {zeitraum}
-                            GROUP BY artikel_id, artikelname, mwst_satz, gastpreis ORDER BY artikelname""", (von, bis)),
-        "mwst": db.q(f"""SELECT mwst_satz, SUM(betrag_cent) AS brutto_cent FROM journal
-                         WHERE typ IN ('verkauf','storno') AND {zeitraum} GROUP BY mwst_satz ORDER BY mwst_satz""", (von, bis)),
-        "zahlungen": db.q(f"""SELECT zahlart, -SUM(betrag_cent) AS betrag_cent, COUNT(*) AS anzahl FROM journal
-                              WHERE typ IN ('zahlung','zahlung_storno') AND {zeitraum} GROUP BY zahlart""", (von, bis)),
-        "stornos": db.q1(f"SELECT COUNT(*) AS anzahl, COALESCE(SUM(betrag_cent),0) AS betrag_cent FROM journal WHERE typ='storno' AND {zeitraum}", (von, bis)),
+        "artikel": db.q(f"""SELECT j.artikelname, j.mwst_satz, j.gastpreis, SUM(j.menge) AS menge, SUM(j.betrag_cent) AS betrag_cent
+                            FROM journal j WHERE {UMSATZ} AND {zr}
+                            GROUP BY j.artikel_id, j.artikelname, j.mwst_satz, j.gastpreis ORDER BY j.artikelname""", (von, bis)),
+        "mwst": db.q(f"""SELECT j.mwst_satz, SUM(j.betrag_cent) AS brutto_cent FROM journal j
+                         WHERE {UMSATZ} AND {zr} GROUP BY j.mwst_satz ORDER BY j.mwst_satz""", (von, bis)),
+        "zahlungen": db.q(f"""SELECT j.zahlart, -SUM(j.betrag_cent) AS betrag_cent, COUNT(*) AS anzahl FROM journal j
+                              WHERE j.typ IN ('zahlung','zahlung_storno') AND {zr} GROUP BY j.zahlart""", (von, bis)),
+        "stornos": db.q1(f"SELECT COUNT(*) AS anzahl, COALESCE(SUM(j.betrag_cent),0) AS betrag_cent FROM journal j WHERE j.typ='storno' AND j.artikel_id IS NOT NULL AND {zr}", (von, bis)),
+        "bewirtung": db.q(f"""SELECT m.vorname || ' ' || m.nachname AS konto, j.artikelname, SUM(j.menge) AS menge, SUM(j.betrag_cent) AS betrag_cent
+                              FROM journal j JOIN mitglieder m ON m.id=j.mitglied_id WHERE {BEWIRTUNG} AND {zr}
+                              GROUP BY m.id, j.artikelname ORDER BY konto, j.artikelname""", (von, bis)),
+        "gutschriften": db.q1(f"""SELECT COALESCE(SUM(CASE WHEN j.typ='storno' THEN -1 ELSE 1 END),0) AS anzahl,
+                                         COALESCE(-SUM(j.betrag_cent),0) AS betrag_cent FROM journal j
+                                  JOIN mitglieder m ON m.id=j.mitglied_id WHERE m.rolle<>'konto'
+                                  AND (j.typ='gutschrift' OR (j.typ='storno' AND j.bezug_id IN (SELECT id FROM journal WHERE typ='gutschrift'))) AND {zr}""", (von, bis)),
+        "startgelder": db.q(f"""SELECT j.artikelname, SUM(CASE WHEN j.typ='storno' THEN -1 ELSE 1 END) AS anzahl,
+                                       SUM(j.betrag_cent) AS betrag_cent FROM journal j
+                                WHERE (j.typ='startgeld' OR (j.typ='storno' AND j.bezug_id IN (SELECT id FROM journal WHERE typ='startgeld'))) AND {zr}
+                                GROUP BY j.artikelname ORDER BY j.artikelname""", (von, bis)),
         "salden": db.q("""SELECT m.mitgliedsnr, m.vorname, m.nachname, SUM(j.betrag_cent) AS saldo_cent
-                          FROM journal j JOIN mitglieder m ON m.id=j.mitglied_id WHERE substr(j.zeit,1,10) <= ?
+                          FROM journal j JOIN mitglieder m ON m.id=j.mitglied_id WHERE substr(j.zeit,1,10) <= ? AND m.rolle<>'konto'
                           GROUP BY m.id HAVING saldo_cent <> 0 ORDER BY m.nachname""", (bis,)),
         "lager": db.q("""SELECT name, bestand, mindestbestand FROM artikel WHERE aktiv=1 ORDER BY kategorie, name"""),
     }
@@ -859,16 +1010,22 @@ def admin_kassenblatt(req):
                                 WHERE p.journal_id=j.id) AS geprueft_von
                         FROM journal j JOIN mitglieder m ON m.id=j.mitglied_id LEFT JOIN mitglieder b ON b.id=j.bestaetigt_von
                         WHERE j.typ IN ('zahlung','zahlung_storno') AND substr(j.zeit,1,10) BETWEEN ? AND ? ORDER BY j.id""", (von, bis))
-    verzehr = db.q("""SELECT substr(zeit,1,10) AS tag, SUM(betrag_cent) AS betrag_cent FROM journal
-                      WHERE typ IN ('verkauf','storno') AND substr(zeit,1,10) BETWEEN ? AND ? GROUP BY tag""", (von, bis))
+    verzehr = db.q(f"""SELECT substr(j.zeit,1,10) AS tag, SUM(j.betrag_cent) AS betrag_cent FROM journal j
+                      WHERE {UMSATZ} AND substr(j.zeit,1,10) BETWEEN ? AND ? GROUP BY tag""", (von, bis))
+    bewegungen = db.q("""SELECT b.*, m.vorname, m.nachname FROM barkasse b LEFT JOIN mitglieder m ON m.id=b.erfasst_von
+                         WHERE b.datum BETWEEN ? AND ? ORDER BY b.datum, b.id""", (von, bis))
+    abschluesse = db.q("""SELECT k.*, m.vorname, m.nachname FROM kassenabschluss k LEFT JOIN mitglieder m ON m.id=k.erstellt_von
+                          WHERE substr(k.zeit,1,10) BETWEEN ? AND ? ORDER BY k.id""", (von, bis))
     return {"von": von, "bis": bis, "vereinsname": db.einstellung("vereinsname"), "erstellt": db.jetzt(),
-            "zahlungen": zahlungen, "verzehr": verzehr}
+            "anfang_cent": kassenbestand(von + "T00:00:00"), "zahlungen": zahlungen, "verzehr": verzehr,
+            "bewegungen": bewegungen, "abschluesse": abschluesse}
 
 
-TYPNAMEN = {"verkauf": "Verkauf", "storno": "Storno", "zahlung": "Zahlung", "zahlung_storno": "Zahlungsstorno"}
+TYPNAMEN = {"verkauf": "Verkauf", "storno": "Storno", "zahlung": "Zahlung", "zahlung_storno": "Zahlungsstorno",
+            "gutschrift": "Gutschrift", "startgeld": "Startgeld"}
 
 
-@route("GET", r"/api/admin/export/(journal|salden|artikel|lager|protokoll)\.csv")
+@route("GET", r"/api/admin/export/(journal|salden|artikel|lager|protokoll|barkasse)\.csv")
 def admin_export(req, art):
     benutzer = sitzung(req, "admin", VERWALTUNG)
     von, bis = zeitraum(req)
@@ -904,6 +1061,12 @@ def admin_export(req, art):
             w.writerow([l["zeit"], l["name"], l["typ"], l["menge"], l["bestand_nachher"],
                         euro(l["einkaufspreis_cent"]) if l["einkaufspreis_cent"] is not None else "",
                         f"{l['vorname']} {l['nachname']}" if l["vorname"] else "", l["journal_id"] or "", l["notiz"] or ""])
+    elif art == "barkasse":
+        w.writerow(["Nr", "Datum", "Erfasst", "Art", "Zweck", "Empfänger", "Beleg-Nr", "Betrag EUR (Wirkung auf Kasse)", "Bezug Nr", "Erfasst von"])
+        for b in db.q("""SELECT b.*, m.vorname, m.nachname FROM barkasse b LEFT JOIN mitglieder m ON m.id=b.erfasst_von
+                         WHERE b.datum BETWEEN ? AND ? ORDER BY b.id""", (von, bis)):
+            w.writerow([b["id"], b["datum"], b["zeit"], b["typ"], b["zweck"], b["empfaenger"] or "", b["beleg_nr"] or "",
+                        euro(b["betrag_cent"]), b["bezug_id"] or "", f"{b['vorname']} {b['nachname']}" if b["vorname"] else ""])
     elif art == "protokoll":
         w.writerow(["Nr", "Zeitpunkt", "Benutzer", "Aktion", "Details", "Hash"])
         for p in db.q("""SELECT p.*, m.vorname, m.nachname FROM protokoll p LEFT JOIN mitglieder m ON m.id=p.benutzer_id
@@ -934,7 +1097,10 @@ def admin_pruefen(req):
 @route("GET", "/api/admin/einstellungen")
 def admin_einstellungen(req):
     sitzung(req, "admin", VERWALTUNG)
-    return {r["schluessel"]: r["wert"] for r in db.q("SELECT * FROM einstellungen")}
+    werte = {r["schluessel"]: r["wert"] for r in db.q("SELECT * FROM einstellungen")}
+    for k in db.GEHEIME_EINSTELLUNGEN:
+        werte[k + "_gesetzt"] = bool(werte.pop(k, ""))
+    return werte
 
 
 @route("POST", "/api/admin/einstellungen")
@@ -946,10 +1112,20 @@ def admin_einstellungen_speichern(req):
                 continue
             if k == "vereinsfarbe" and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(v)):
                 raise Fehler(400, "Vereinsfarbe bitte als Farbcode wie #386FB1 angeben.")
+            if k in db.GEHEIME_EINSTELLUNGEN and not str(v):
+                continue   # leeres Passwortfeld = unverändert lassen
+            if k == "deckel_limit_euro" and not re.fullmatch(r"\d+([.,]\d{1,2})?", str(v)):
+                raise Fehler(400, "Deckel-Limit bitte als Betrag angeben (0 = kein Limit).")
+            if k == "beleg_modus" and v not in ("aus", "frage", "immer"):
+                raise Fehler(400, "Ungültiger Beleg-Modus.")
+            if k in ("smtp_port", "kasse_timeout_sekunden", "storno_minuten_selbst", "max_pin_fehlversuche", "sperre_minuten") \
+                    and not re.fullmatch(r"\d+", str(v)):
+                raise Fehler(400, "Bitte eine ganze Zahl angeben.")
             alt = c.execute("SELECT wert FROM einstellungen WHERE schluessel=?", (k,)).fetchone()
             if alt and alt["wert"] != str(v):
                 c.execute("UPDATE einstellungen SET wert=? WHERE schluessel=?", (str(v), k))
-                db.protokollieren(c, admin["id"], "einstellung_geaendert", {k: [alt["wert"], str(v)]})
+                db.protokollieren(c, admin["id"], "einstellung_geaendert",
+                                  {k: ["***", "***"] if k in db.GEHEIME_EINSTELLUNGEN else [alt["wert"], str(v)]})
     return {"ok": True}
 
 
@@ -1009,6 +1185,346 @@ def admin_backup(req):
     with db.Transaktion() as c:
         db.protokollieren(c, admin["id"], "backup_heruntergeladen", {})
     return Datei(inhalt, "application/octet-stream", f"vereinskasse-{datetime.now():%Y-%m-%d_%H%M}.db")
+
+
+# ---------------------------------------------------------------- Austritt und Datenauskunft (DSGVO)
+
+@route("POST", r"/api/admin/mitglieder/(\d+)/austritt")
+def admin_austritt(req, mid):
+    """Austritt: Persönliche Daten (Chip, PIN, E-Mail, Geburtsdatum) werden gelöscht. Name und Mitgliedsnummer
+    bleiben, weil die Buchungen 10 Jahre aufbewahrt werden müssen (Aufbewahrungspflicht nach AO/HGB)."""
+    admin = sitzung(req, "admin", NUR_ADMIN)
+    m = db.q1("SELECT * FROM mitglieder WHERE id=?", (mid,))
+    if not m or m["rolle"] in ("konto", "gast"):
+        raise Fehler(404, "Mitglied nicht gefunden.")
+    if int(mid) == admin["id"]:
+        raise Fehler(400, "Sie können nicht Ihren eigenen Austritt buchen.")
+    if db.saldo(mid) != 0:
+        raise Fehler(409, f"Der Deckel ist noch offen ({euro(db.saldo(mid))} €). Bitte zuerst ausgleichen.")
+    with db.Transaktion() as c:
+        c.execute("""UPDATE mitglieder SET aktiv=0, chip_uid=NULL, pin_hash=NULL, pin_salt=NULL, pin_temporaer=0, email=NULL,
+                     geburtsdatum=NULL, deckel_limit_cent=NULL, ausgetreten_am=? WHERE id=?""", (db.jetzt(), mid))
+        db.protokollieren(c, admin["id"], "austritt", {"mitglied_id": int(mid), "mitgliedsnr": m["mitgliedsnr"]})
+    return {"ok": True}
+
+
+@route("GET", r"/api/admin/mitglieder/(\d+)/auskunft\.json")
+def admin_auskunft(req, mid):
+    """Datenauskunft nach Art. 15 DSGVO: alle gespeicherten Daten eines Mitglieds als JSON."""
+    admin = sitzung(req, "admin", NUR_ADMIN)
+    m = db.q1("""SELECT mitgliedsnr, vorname, nachname, rolle, aktiv, erstellt_am, geburtsdatum, email, deckel_limit_cent,
+                        ausgetreten_am, (chip_uid IS NOT NULL) AS chip_zugeordnet, (pin_hash IS NOT NULL) AS pin_gesetzt
+                 FROM mitglieder WHERE id=?""", (mid,))
+    if not m:
+        raise Fehler(404, "Mitglied nicht gefunden.")
+    daten = {"erstellt": db.jetzt(), "verein": db.einstellung("vereinsname"), "stammdaten": m,
+             "hinweis": "PIN und Chip-Nummer werden nur verschlüsselt bzw. als Zuordnung gespeichert und hier nicht ausgegeben.",
+             "buchungen": db.q("""SELECT zeit, typ, artikelname, menge, einzelpreis_cent, betrag_cent, zahlart, notiz
+                                  FROM journal WHERE mitglied_id=? ORDER BY id""", (mid,)),
+             "saldo_cent": db.saldo(mid)}
+    with db.Transaktion() as c:
+        db.protokollieren(c, admin["id"], "datenauskunft", {"mitglied_id": int(mid)})
+    return Datei(json.dumps(daten, ensure_ascii=False, indent=2).encode("utf-8"), "application/json; charset=utf-8",
+                 f"datenauskunft_{m['mitgliedsnr']}.json")
+
+
+# ---------------------------------------------------------------- Gutschrift / Freigetränk, Startgeld
+
+@route("POST", "/api/admin/gutschrift")
+def admin_gutschrift(req):
+    """Gutschrift für ein Mitglied (z. B. Helfer-Freigetränke). Gegenbuchung auf ein Vereinskonto."""
+    vorstand = sitzung(req, "admin", VERWALTUNG)
+    m = db.q1("SELECT * FROM mitglieder WHERE id=? AND rolle IN ('mitglied','vorstand','admin','gast')", (req.json.get("mitglied_id"),))
+    konto = db.q1("SELECT * FROM mitglieder WHERE id=? AND rolle='konto'", (req.json.get("konto_id"),))
+    grund = (req.json.get("grund") or "").strip()
+    betrag = cent(req.json.get("betrag"))
+    if not m or not konto:
+        raise Fehler(404, "Mitglied oder Vereinskonto nicht gefunden.")
+    if betrag <= 0 or not grund:
+        raise Fehler(400, "Bitte Betrag und Grund angeben.")
+    if db.einstellung("vier_augen_zahlung") == "1" and m["id"] == vorstand["id"]:
+        raise Fehler(403, "Vier-Augen-Prinzip: Eine Gutschrift für sich selbst muss ein anderes Vorstandsmitglied buchen.")
+    bon = "G" + datetime.now().strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
+    with db.Transaktion() as c:
+        db.journal_buchen(c, typ="gutschrift", bon_nr=bon, mitglied_id=m["id"], artikelname=f"Gutschrift: {grund}",
+                          betrag_cent=-betrag, erfasst_von=vorstand["id"], bestaetigt_von=vorstand["id"], notiz=grund)
+        db.journal_buchen(c, typ="gutschrift", bon_nr=bon, mitglied_id=konto["id"],
+                          artikelname=f"Gutschrift für {m['vorname']} {m['nachname']}: {grund}",
+                          betrag_cent=betrag, erfasst_von=vorstand["id"], bestaetigt_von=vorstand["id"], notiz=grund)
+    return {"ok": True, "saldo_cent": db.saldo(m["id"])}
+
+
+@route("POST", "/api/admin/startgeld")
+def admin_startgeld(req):
+    """Startgeld für ein Turnier auf den Deckel mehrerer Mitglieder buchen."""
+    vorstand = sitzung(req, "admin", VERWALTUNG)
+    turnier = (req.json.get("turnier") or "").strip()
+    betrag = cent(req.json.get("betrag"))
+    ids = req.json.get("mitglied_ids") or []
+    if not turnier or betrag <= 0 or not ids:
+        raise Fehler(400, "Bitte Turnier, Betrag und mindestens ein Mitglied angeben.")
+    bon = "T" + datetime.now().strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
+    with db.Transaktion() as c:
+        for mid in ids:
+            m = c.execute("SELECT * FROM mitglieder WHERE id=? AND rolle IN ('mitglied','vorstand','admin','gast') AND aktiv=1", (mid,)).fetchone()
+            if not m:
+                raise Fehler(404, "Mitglied nicht gefunden.")
+            db.journal_buchen(c, typ="startgeld", bon_nr=bon, mitglied_id=m["id"], artikelname=f"Startgeld: {turnier}",
+                              menge=1, einzelpreis_cent=betrag, betrag_cent=betrag, erfasst_von=vorstand["id"])
+    return {"ok": True, "anzahl": len(ids)}
+
+
+# ---------------------------------------------------------------- Barkasse und Tagesabschluss
+
+def kassenbestand(bis_zeit=None):
+    """Soll-Bestand der Barkasse (Cent) zum Zeitpunkt bis_zeit (exklusiv; None = jetzt):
+    letzter gezählter Tagesabschluss + Barzahlungen + Einlagen − Ausgaben − Entnahmen seither.
+    "Seither" wird über die fortlaufenden Nummern bestimmt, nicht über die Uhrzeit (eindeutig auch in derselben Sekunde)."""
+    grenze = bis_zeit or "9999"
+    letzter = db.q1("""SELECT ist_cent, journal_bis_id, barkasse_bis_id FROM kassenabschluss
+                       WHERE zeit < ? ORDER BY id DESC LIMIT 1""", (grenze,))
+    basis, jid, bid = (letzter["ist_cent"], letzter["journal_bis_id"], letzter["barkasse_bis_id"]) if letzter else (0, 0, 0)
+    bar = db.q1("""SELECT COALESCE(-SUM(betrag_cent),0) AS s FROM journal WHERE typ IN ('zahlung','zahlung_storno')
+                   AND zahlart='bar' AND id > ? AND zeit < ?""", (jid, grenze))["s"]
+    kasse = db.q1("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM barkasse WHERE id > ? AND zeit < ?", (bid, grenze))["s"]
+    return basis + bar + kasse
+
+
+@route("GET", "/api/admin/barkasse")
+def admin_barkasse(req):
+    sitzung(req, "admin", VERWALTUNG)
+    von, bis = zeitraum(req)
+    return {"soll_cent": kassenbestand(),
+            "eintraege": db.q("""SELECT b.*, m.vorname, m.nachname,
+                                        (SELECT s.id FROM barkasse s WHERE s.bezug_id=b.id) AS storniert_durch
+                                 FROM barkasse b LEFT JOIN mitglieder m ON m.id=b.erfasst_von
+                                 WHERE b.datum BETWEEN ? AND ? ORDER BY b.id DESC""", (von, bis)),
+            "abschluesse": db.q("""SELECT k.*, m.vorname, m.nachname FROM kassenabschluss k
+                                   LEFT JOIN mitglieder m ON m.id=k.erstellt_von ORDER BY k.id DESC LIMIT 60""")}
+
+
+@route("POST", "/api/admin/barkasse")
+def admin_barkasse_buchen(req):
+    benutzer = sitzung(req, "admin", VERWALTUNG)
+    d = req.json
+    typ = d.get("typ")
+    if typ not in ("ausgabe", "einlage", "entnahme"):
+        raise Fehler(400, "Unbekannte Art.")
+    betrag = cent(d.get("betrag"))
+    zweck = (d.get("zweck") or "").strip()
+    if betrag <= 0 or not zweck:
+        raise Fehler(400, "Bitte Betrag und Zweck angeben.")
+    datum = (d.get("datum") or datetime.now().strftime("%Y-%m-%d"))
+    if alter_von(datum) is None:
+        raise Fehler(400, "Ungültiges Datum.")
+    wirkung = betrag if typ == "einlage" else -betrag
+    if wirkung < 0 and kassenbestand() + wirkung < 0:
+        raise Fehler(409, f"So viel Bargeld ist laut System nicht in der Kasse (Soll {euro(kassenbestand())} €).")
+    with db.Transaktion() as c:
+        cur = c.execute("""INSERT INTO barkasse(zeit, datum, typ, betrag_cent, zweck, empfaenger, beleg_nr, erfasst_von)
+                           VALUES (?,?,?,?,?,?,?,?)""", (db.jetzt(), datum, typ, wirkung, zweck, (d.get("empfaenger") or "").strip() or None,
+                                                        (d.get("beleg_nr") or "").strip() or None, benutzer["id"]))
+        db.protokollieren(c, benutzer["id"], "barkasse_" + typ, {"id": cur.lastrowid, "betrag_cent": wirkung, "zweck": zweck})
+    return {"ok": True, "soll_cent": kassenbestand()}
+
+
+@route("POST", r"/api/admin/barkasse/(\d+)/storno")
+def admin_barkasse_storno(req, bid):
+    benutzer = sitzung(req, "admin", VERWALTUNG)
+    grund = (req.json.get("grund") or "").strip()
+    if not grund:
+        raise Fehler(400, "Bitte einen Grund angeben.")
+    with db.Transaktion() as c:
+        b = c.execute("SELECT * FROM barkasse WHERE id=?", (bid,)).fetchone()
+        if not b or b["typ"] == "storno":
+            raise Fehler(404, "Eintrag nicht gefunden.")
+        if c.execute("SELECT 1 FROM barkasse WHERE bezug_id=?", (bid,)).fetchone():
+            raise Fehler(409, "Bereits storniert.")
+        c.execute("""INSERT INTO barkasse(zeit, datum, typ, betrag_cent, zweck, erfasst_von, bezug_id)
+                     VALUES (?,?,?,?,?,?,?)""", (db.jetzt(), datetime.now().strftime("%Y-%m-%d"), "storno", -b["betrag_cent"],
+                                                 f"Storno zu Nr. {bid}: {grund}", benutzer["id"], int(bid)))
+        db.protokollieren(c, benutzer["id"], "barkasse_storno", {"id": int(bid), "grund": grund})
+    return {"ok": True}
+
+
+STUECKELUNG = [50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1]
+
+
+@route("POST", "/api/admin/kassenabschluss")
+def admin_kassenabschluss(req):
+    benutzer = sitzung(req, "admin", VERWALTUNG)
+    zaehlung = req.json.get("zaehlung") or {}
+    if zaehlung:
+        ist = 0
+        for wert, anzahl in zaehlung.items():
+            if int(wert) not in STUECKELUNG:
+                raise Fehler(400, "Unbekannte Stückelung.")
+            ist += int(wert) * ganzzahl(anzahl or 0, "Anzahl")
+    else:
+        ist = cent(req.json.get("ist"))
+    notiz = (req.json.get("notiz") or "").strip()
+    with db.Transaktion() as c:
+        soll = kassenbestand()   # innerhalb der Transaktion: keine Buchung kann dazwischenrutschen
+        diff = ist - soll
+        if diff and not notiz:
+            raise Fehler(400, f"Es gibt eine Differenz von {euro(diff)} €. Bitte eine Erklärung eintragen.")
+        jid = c.execute("SELECT COALESCE(MAX(id),0) AS m FROM journal").fetchone()["m"]
+        bid = c.execute("SELECT COALESCE(MAX(id),0) AS m FROM barkasse").fetchone()["m"]
+        cur = c.execute("""INSERT INTO kassenabschluss(zeit, soll_cent, ist_cent, differenz_cent, zaehlung, notiz, erstellt_von,
+                                                       journal_bis_id, barkasse_bis_id)
+                           VALUES (?,?,?,?,?,?,?,?,?)""", (db.jetzt(), soll, ist, diff, json.dumps(zaehlung) if zaehlung else None,
+                                                          notiz or None, benutzer["id"], jid, bid))
+        db.protokollieren(c, benutzer["id"], "kassenabschluss", {"id": cur.lastrowid, "soll": soll, "ist": ist, "differenz": diff})
+    return {"ok": True, "soll_cent": soll, "ist_cent": ist, "differenz_cent": diff}
+
+
+# ---------------------------------------------------------------- Interne Barcodes für Etiketten
+
+def ean13(zwoelf):
+    s = sum(int(z) * (3 if i % 2 else 1) for i, z in enumerate(zwoelf))
+    return zwoelf + str((10 - s % 10) % 10)
+
+
+@route("POST", "/api/admin/artikel/barcodes-vergeben")
+def admin_barcodes_vergeben(req):
+    """Vergibt für Artikel ohne Barcode einen internen EAN-13 (Präfix 20 = nur für den Eigengebrauch)."""
+    benutzer = sitzung(req, "admin", VERWALTUNG)
+    vergeben = []
+    with db.Transaktion() as c:
+        for a in c.execute("SELECT id, name FROM artikel WHERE (barcode IS NULL OR barcode='') AND aktiv=1").fetchall():
+            code = ean13(f"20{a['id']:010d}")
+            if c.execute("SELECT 1 FROM artikel WHERE barcode=?", (code,)).fetchone():
+                continue
+            c.execute("UPDATE artikel SET barcode=? WHERE id=?", (code, a["id"]))
+            vergeben.append({"id": a["id"], "name": a["name"], "barcode": code})
+        if vergeben:
+            db.protokollieren(c, benutzer["id"], "barcodes_vergeben", {"artikel": vergeben})
+    return {"ok": True, "vergeben": vergeben}
+
+
+# ---------------------------------------------------------------- Statistik
+
+@route("GET", "/api/admin/statistik")
+def admin_statistik(req):
+    sitzung(req, "admin", VERWALTUNG)
+    von, bis = zeitraum(req)
+    zr = "substr(j.zeit,1,10) BETWEEN ? AND ?"
+    return {
+        "von": von, "bis": bis,
+        "top": db.q(f"""SELECT j.artikelname, SUM(j.menge) AS menge, SUM(j.betrag_cent) AS betrag_cent FROM journal j
+                        WHERE {UMSATZ} AND {zr} GROUP BY j.artikelname HAVING SUM(j.menge) > 0
+                        ORDER BY menge DESC LIMIT 15""", (von, bis)),
+        "wochentag": db.q(f"""SELECT CAST(strftime('%w', substr(j.zeit,1,10)) AS INTEGER) AS tag, SUM(j.betrag_cent) AS betrag_cent
+                              FROM journal j WHERE {UMSATZ} AND {zr} GROUP BY tag ORDER BY tag""", (von, bis)),
+        "stunde": db.q(f"""SELECT CAST(substr(j.zeit,12,2) AS INTEGER) AS stunde, SUM(j.betrag_cent) AS betrag_cent
+                           FROM journal j WHERE {UMSATZ} AND {zr} GROUP BY stunde ORDER BY stunde""", (von, bis)),
+        "monat": db.q(f"""SELECT substr(j.zeit,1,7) AS monat, SUM(j.betrag_cent) AS betrag_cent FROM journal j
+                          WHERE {UMSATZ} AND substr(j.zeit,1,7) >= ? GROUP BY monat ORDER BY monat""",
+                      ((datetime.now().replace(day=1) - timedelta(days=330)).strftime("%Y-%m"),)),
+        "einkauf": db.q(f"""SELECT a.name, SUM(-l.menge) AS verbrauch, a.bestand,
+                                   ROUND(SUM(-l.menge) * 30.0 / MAX(1, julianday(?) - julianday(?) + 1), 1) AS pro_30_tage
+                            FROM lagerbewegungen l JOIN artikel a ON a.id=l.artikel_id
+                            WHERE l.typ IN ('verkauf','storno') AND substr(l.zeit,1,10) BETWEEN ? AND ?
+                            GROUP BY a.id HAVING verbrauch > 0 ORDER BY verbrauch DESC""", (bis, von, von, bis)),
+    }
+
+
+# ---------------------------------------------------------------- Sicherung auf USB-Stick / Netzlaufwerk
+
+@route("POST", "/api/admin/backup-extern")
+def admin_backup_extern(req):
+    admin = sitzung(req, "admin", NUR_ADMIN)
+    ok, meldung = db.backup_extern()
+    with db.Transaktion() as c:
+        db.protokollieren(c, admin["id"], "backup_extern", {"ok": ok, "meldung": meldung})
+    if not ok:
+        raise Fehler(409, meldung)
+    return {"ok": True, "meldung": meldung, "zuletzt": db.einstellung("backup_extern_zuletzt")}
+
+
+# ---------------------------------------------------------------- Kontoauszug per E-Mail
+
+def mail_senden(an, betreff, text):
+    server = db.einstellung("smtp_server")
+    if not server:
+        raise Fehler(400, "Kein Mailserver eingestellt (Einstellungen → E-Mail).")
+    port = int(db.einstellung("smtp_port") or 587)
+    msg = EmailMessage()
+    msg["From"] = db.einstellung("smtp_absender") or db.einstellung("smtp_benutzer")
+    msg["To"] = an
+    msg["Subject"] = betreff
+    msg.set_content(text)
+    try:
+        if port == 465:
+            verbindung = smtplib.SMTP_SSL(server, port, timeout=20)
+        else:
+            verbindung = smtplib.SMTP(server, port, timeout=20)
+            if db.einstellung("smtp_tls") == "1":
+                verbindung.starttls()
+        with verbindung:
+            if db.einstellung("smtp_benutzer"):
+                verbindung.login(db.einstellung("smtp_benutzer"), db.einstellung("smtp_passwort"))
+            verbindung.send_message(msg)
+    except (OSError, smtplib.SMTPException) as e:
+        raise Fehler(502, f"E-Mail an {an} konnte nicht gesendet werden: {e}")
+
+
+def kontoauszug_text(m, von, bis):
+    vortrag = db.q1("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM journal WHERE mitglied_id=? AND substr(zeit,1,10) < ?", (m["id"], von))["s"]
+    zeilen = db.q("""SELECT zeit, artikelname, menge, betrag_cent, typ, zahlart FROM journal WHERE mitglied_id=?
+                     AND substr(zeit,1,10) BETWEEN ? AND ? ORDER BY id""", (m["id"], von, bis))
+    stand = vortrag
+    text = [f"Hallo {m['vorname']},", "", f"hier ist dein Kontoauszug der Vereinskasse für {datetime.strptime(von, '%Y-%m-%d'):%d.%m.%Y} "
+            f"bis {datetime.strptime(bis, '%Y-%m-%d'):%d.%m.%Y}.", "", f"{'Vortrag':<44}{euro(vortrag):>10} €"]
+    for z in zeilen:
+        stand += z["betrag_cent"]
+        name = z["artikelname"] or ("Zahlung (" + (z["zahlart"] or "") + ")" if "zahlung" in z["typ"] else TYPNAMEN[z["typ"]])
+        menge = f"{abs(z['menge'])}× " if z["menge"] else ""
+        text.append(f"{z['zeit'][8:10]}.{z['zeit'][5:7]}. {z['zeit'][11:16]}  {(menge + name)[:30]:<30}{euro(z['betrag_cent']):>10} €")
+    text += ["-" * 56, (f"{'Guthaben':<44}{euro(-stand):>10} €" if stand < 0 else f"{'Offener Betrag':<44}{euro(stand):>10} €"), ""]
+    if stand > 0:
+        text.append("Bitte begleiche den offenen Betrag beim nächsten Besuch an der Kasse.")
+    text += ["", "Viele Grüße", db.einstellung("vereinsname"), "", "(automatisch erstellt von der Vereinskasse)"]
+    return "\n".join(text), stand, len(zeilen)
+
+
+def kontoauszuege_versenden(von, bis, benutzer_id=None):
+    ergebnis = {"gesendet": 0, "uebersprungen": 0, "fehler": []}
+    for m in db.q("""SELECT * FROM mitglieder WHERE email IS NOT NULL AND email<>'' AND rolle IN ('mitglied','vorstand','admin')
+                     AND ausgetreten_am IS NULL"""):
+        text, stand, anzahl = kontoauszug_text(m, von, bis)
+        if not anzahl and not stand:
+            ergebnis["uebersprungen"] += 1
+            continue
+        try:
+            mail_senden(m["email"], f"Kontoauszug {db.einstellung('vereinsname')}: {von[5:7]}/{von[:4]}", text)
+            ergebnis["gesendet"] += 1
+        except Fehler as e:
+            ergebnis["fehler"].append(e.meldung)
+    with db.Transaktion() as c:
+        db.protokollieren(c, benutzer_id, "kontoauszuege_versendet", {"von": von, "bis": bis, **{k: v if k != "fehler" else len(v) for k, v in ergebnis.items()}})
+    return ergebnis
+
+
+@route("POST", "/api/admin/mail/test")
+def admin_mail_test(req):
+    sitzung(req, "admin", NUR_ADMIN)
+    an = (req.json.get("an") or "").strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", an):
+        raise Fehler(400, "Bitte eine gültige E-Mail-Adresse angeben.")
+    mail_senden(an, f"Test der Vereinskasse {db.einstellung('vereinsname')}", "Der E-Mail-Versand der Vereinskasse funktioniert.")
+    return {"ok": True}
+
+
+@route("POST", "/api/admin/mail/kontoauszuege")
+def admin_mail_kontoauszuege(req):
+    admin = sitzung(req, "admin", NUR_ADMIN)
+    von, bis = req.json.get("von"), req.json.get("bis")
+    if not von or not bis or alter_von(von) is None or alter_von(bis) is None:
+        raise Fehler(400, "Bitte einen Zeitraum angeben.")
+    if not db.einstellung("smtp_server"):
+        raise Fehler(400, "Kein Mailserver eingestellt (Einstellungen → E-Mail).")
+    return {"ok": True, **kontoauszuege_versenden(von, bis, admin["id"])}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -1099,11 +1615,25 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def backup_schleife():
+    """Stündlich: tägliche Sicherung, Kopie auf das externe Ziel und am Monatsersten der Kontoauszug-Versand."""
     while True:
         try:
             db.backup(BACKUP_ORDNER)
+            if db.einstellung("backup_ziel"):
+                ok, meldung = db.backup_extern()
+                if not ok:
+                    print("Externe Sicherung:", meldung)
         except Exception as e:  # noqa: BLE001
             print("Backup fehlgeschlagen:", e)
+        try:
+            heute = datetime.now()
+            if (db.einstellung("mail_automatisch") == "1" and heute.day == 1 and db.einstellung("smtp_server")
+                    and db.einstellung("mail_auto_zuletzt") != heute.strftime("%Y-%m")):
+                ende = heute.replace(day=1) - timedelta(days=1)
+                kontoauszuege_versenden(ende.replace(day=1).strftime("%Y-%m-%d"), ende.strftime("%Y-%m-%d"))
+                db.ex("INSERT OR REPLACE INTO einstellungen(schluessel, wert) VALUES ('mail_auto_zuletzt', ?)", (heute.strftime("%Y-%m"),))
+        except Exception as e:  # noqa: BLE001
+            print("Automatischer Mailversand fehlgeschlagen:", e)
         time.sleep(3600)
 
 

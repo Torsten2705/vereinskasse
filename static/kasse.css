@@ -163,6 +163,28 @@ h2 { font-size: 1.3rem; margin: 0 0 .75rem; color: var(--verein-dunkel); }
 .timeout { position: fixed; top: 1rem; left: 50%; transform: translateX(-50%); background: var(--gelb); color: #111;
   padding: .6rem 1.2rem; border-radius: 8px; font-weight: 800; z-index: 10; }
 
+/* ---------- Runde und Bewirtung */
+.wk-aktionen { display: flex; align-items: center; gap: .75rem; margin-bottom: .6rem; }
+.runde-info { color: var(--verein-dunkel); font-weight: 700; }
+.schalter.bewirtung select { font: inherit; font-weight: 600; border: 0; background: transparent; color: inherit; max-width: 14rem; }
+.schalter.bewirtung:has(input:checked) { border-color: var(--verein); background: var(--verein-hell); color: var(--verein-dunkel); }
+
+/* ---------- Beleg (80-mm-Bondrucker). Im Kiosk-Chromium mit --kiosk-printing wird ohne Dialog gedruckt. */
+.beleg { display: none; }
+@media print {
+  @page { size: 80mm auto; margin: 3mm; }
+  html, body { background: #fff !important; height: auto; }
+  #app { display: none !important; }
+  .beleg { display: block; font: 11pt/1.3 "Courier New", monospace; color: #000; width: 72mm; }
+  .beleg h3 { font: bold 13pt/1.2 Arial, sans-serif; text-align: center; margin: 0 0 2mm; }
+  .beleg .mitte { text-align: center; }
+  .beleg table { width: 100%; border-collapse: collapse; }
+  .beleg td { padding: 0.5mm 0; vertical-align: top; }
+  .beleg td.r { text-align: right; white-space: nowrap; }
+  .beleg .linie { border-top: 1px dashed #000; margin: 2mm 0; }
+  .beleg .summe-zeile td { font-weight: bold; font-size: 12pt; }
+}
+
 @media (max-width: 900px) {
   .haupt, .konto { grid-template-columns: 1fr; }
   .start .btn, .numpad-wrap { min-width: 0; width: 100%; }

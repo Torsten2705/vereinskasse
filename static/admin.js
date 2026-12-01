@@ -14,7 +14,7 @@ let token = sessionStorage.getItem("admin_token");
 let ich = null;
 let seite = "uebersicht";
 const ROLLEN = { mitglied: "Mitglied", gast: "Gastkonto", vorstand: "Vorstand", admin: "Admin" };
-const TYP = { verkauf: "Verkauf", storno: "Storno", zahlung: "Zahlung", zahlung_storno: "Zahlungsstorno" };
+const TYP = { verkauf: "Verkauf", storno: "Storno", zahlung: "Zahlung", zahlung_storno: "Zahlungsstorno", gutschrift: "Gutschrift", startgeld: "Startgeld" };
 const LAGERTYP = { wareneingang: "Wareneingang", verkauf: "Verkauf", storno: "Storno", inventur: "Inventur", schwund: "Schwund/Bruch" };
 
 async function api(pfad, daten) {
@@ -148,7 +148,17 @@ SEITEN.uebersicht = async (el) => {
     <div class="karte kpi"><div class="bez">Umsatz heute</div><div class="wert">${euro(d.umsatz_heute_cent)}</div></div>
     <div class="karte kpi"><div class="bez">Umsatz diesen Monat</div><div class="wert">${euro(d.umsatz_monat_cent)}</div></div>
     <div class="karte kpi"><div class="bez">Zahlungseingang diesen Monat</div><div class="wert">${euro(d.zahlungen_monat_cent)}</div></div>
+    <div class="karte kpi"><div class="bez">Bargeld in der Kasse (Soll)</div><div class="wert">${euro(d.barkasse_soll_cent)}</div>
+      <div class="gedimmt" style="font-size:.8rem">${d.letzter_abschluss ? "Letzter Abschluss " + zeit(d.letzter_abschluss.zeit) : "Noch kein Tagesabschluss"}</div></div>
+    <div class="karte kpi"><div class="bez">Bewirtung diesen Monat</div><div class="wert">${euro(d.bewirtung_monat_cent)}</div></div>
   </div>
+  ${d.ueber_limit.length ? `<div class="karte" style="border-top-color:var(--gefahr)"><h2>Deckel über dem Limit (${d.ueber_limit.length})</h2>
+    <p class="gedimmt" style="margin-top:0">Diese Mitglieder können erst wieder buchen, wenn sie bezahlt haben.</p>
+    <table><tbody>${d.ueber_limit.map((m) => `<tr><td>${esc(m.mitgliedsnr)}</td><td>${esc(m.nachname)}, ${esc(m.vorname)}</td>
+      <td class="r pos">${euro(m.saldo_cent)}</td><td class="r gedimmt">Limit ${euro(m.limit_cent)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+  ${d.backup_extern.ziel && (!d.backup_extern.zuletzt || (Date.now() - new Date(d.backup_extern.zuletzt)) > 2 * 86400000) ? `<div class="karte" style="border-top-color:var(--warn);background:var(--warn-bg)">
+    <h2>⚠ Externe Sicherung überfällig</h2><p style="margin:0">Letzte Sicherung nach <code>${esc(d.backup_extern.ziel)}</code>:
+    ${d.backup_extern.zuletzt ? zeit(d.backup_extern.zuletzt) : "noch nie"}. Ist der USB-Stick eingesteckt bzw. das Netzlaufwerk erreichbar?</p></div>` : ""}
   ${d.pruefung_offen.length ? `<div class="karte" style="border-color:var(--warn);background:var(--warn-bg)">
     <h2>⚠ Gastzahlungen ohne Vorstand – bitte prüfen (${d.pruefung_offen.length})</h2>
     <p class="gedimmt" style="margin-top:0">Diese Barzahlungen von Vereinsgästen hat ein Mitglied bestätigt. Bitte Bargeld in der Kasse kontrollieren und abhaken.</p>
@@ -174,7 +184,7 @@ SEITEN.uebersicht = async (el) => {
 // --- Mitglieder
 SEITEN.mitglieder = async (el) => {
   const alle = await api("/api/admin/mitglieder");
-  const liste = alle.filter((m) => m.rolle !== "gast");
+  const liste = alle.filter((m) => m.rolle !== "gast" && m.rolle !== "konto");
   const gaeste = alle.filter((m) => m.rolle === "gast");
   const admin = ich.rolle === "admin";
   el.innerHTML = `
@@ -223,17 +233,21 @@ SEITEN.mitglieder = async (el) => {
     const s = $("#m-suche").value.toLowerCase(), offen = $("#m-offen").checked;
     $("#m-liste").innerHTML = liste.filter((m) => (!s || `${m.mitgliedsnr} ${m.vorname} ${m.nachname}`.toLowerCase().includes(s)) && (!offen || m.saldo_cent > 0))
       .map((m) => `<tr class="${m.aktiv ? "" : "inaktiv"}">
-        <td>${esc(m.mitgliedsnr)}</td><td>${esc(m.nachname)}, ${esc(m.vorname)}${m.aktiv ? "" : ' <span class="marke">inaktiv</span>'}</td>
+        <td>${esc(m.mitgliedsnr)}</td><td>${esc(m.nachname)}, ${esc(m.vorname)}${m.ausgetreten_am ? ' <span class="marke">ausgetreten</span>' : m.aktiv ? "" : ' <span class="marke">inaktiv</span>'}
+          ${m.alter !== null && m.alter < 18 ? ` <span class="marke warn">${m.alter} J.</span>` : ""}
+          ${m.limit_cent !== null && m.saldo_cent > m.limit_cent ? ' <span class="marke rot">über Limit</span>' : ""}</td>
         <td><span class="marke ${m.rolle === "admin" || m.rolle === "vorstand" ? "ok" : ""}">${ROLLEN[m.rolle]}</span></td>
         <td>${m.chip_uid ? '<span class="marke ok">zugeordnet</span>' : '<span class="marke">—</span>'}</td>
         <td>${m.gesperrt_bis && new Date(m.gesperrt_bis) > new Date() ? '<span class="marke rot">gesperrt</span>'
           : m.pin_temporaer ? '<span class="marke warn">Einmal-PIN</span>' : m.pin_gesetzt ? '<span class="marke ok">gesetzt</span>' : '<span class="marke">keine</span>'}</td>
-        <td class="r ${m.saldo_cent > 0 ? "pos" : ""}">${euro(m.saldo_cent)}</td>
+        <td class="r ${m.saldo_cent > 0 ? "pos" : ""}">${euro(m.saldo_cent)}${m.limit_cent !== null ? `<br><small class="gedimmt">Limit ${euro(m.limit_cent)}</small>` : ""}</td>
         <td class="r" style="white-space:nowrap">
           <button class="btn klein" data-zahlung="${m.id}">Zahlung</button>
           <button class="btn klein" data-konto="${m.id}">Kontoauszug</button>
-          ${admin ? `<button class="btn klein" data-bearbeiten="${m.id}">Bearbeiten</button>
-          <button class="btn klein gefahr" data-pin="${m.id}">PIN zurücksetzen</button>` : ""}
+          ${admin && !m.ausgetreten_am ? `<button class="btn klein" data-bearbeiten="${m.id}">Bearbeiten</button>
+          <button class="btn klein gefahr" data-pin="${m.id}">PIN zurücksetzen</button>
+          <button class="btn klein" data-auskunft="${m.id}" title="Datenauskunft nach DSGVO">Auskunft</button>
+          <button class="btn klein gefahr" data-austritt="${m.id}">Austritt</button>` : ""}
         </td></tr>`).join("") || '<tr><td colspan="7" class="gedimmt">Keine Treffer.</td></tr>';
   };
   render();
@@ -241,21 +255,27 @@ SEITEN.mitglieder = async (el) => {
   if (admin) $("#m-neu").onclick = () => mitgliedDialog();
   $("#m-liste").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    const m = liste.find((x) => x.id === +(b.dataset.zahlung || b.dataset.konto || b.dataset.bearbeiten || b.dataset.pin));
+    const m = liste.find((x) => x.id === +(b.dataset.zahlung || b.dataset.konto || b.dataset.bearbeiten || b.dataset.pin || b.dataset.auskunft || b.dataset.austritt));
     if (b.dataset.zahlung) zahlungDialog(m);
     if (b.dataset.konto) kontoauszugDialog(m);
     if (b.dataset.bearbeiten) mitgliedDialog(m);
     if (b.dataset.pin) pinReset(m);
+    if (b.dataset.auskunft) download(`/api/admin/mitglieder/${m.id}/auskunft.json`);
+    if (b.dataset.austritt) austritt(m);
   };
 };
 
 function mitgliedDialog(m) {
   dialog(m ? "Mitglied bearbeiten" : "Neues Mitglied", [
     { name: "mitgliedsnr", label: "Mitgliedsnummer", wert: m?.mitgliedsnr, pflicht: true },
-    { name: "rolle", label: "Rolle", typ: "select", wert: m?.rolle || "mitglied", optionen: Object.entries(ROLLEN) },
+    { name: "rolle", label: "Rolle", typ: "select", wert: m?.rolle || "mitglied", optionen: Object.entries(ROLLEN).filter(([k]) => k !== "gast" || m?.rolle === "gast") },
     { name: "vorname", label: "Vorname", wert: m?.vorname, pflicht: true },
     { name: "nachname", label: "Nachname", wert: m?.nachname, pflicht: true },
     { name: "chip_uid", label: "Chip-Nummer (Feld anklicken und Chip an den Leser halten)", wert: m?.chip_uid, voll: true, platzhalter: "leer = kein Chip" },
+    { name: "geburtsdatum", label: "Geburtsdatum (für den Jugendschutz)", typ: "datum", wert: m?.geburtsdatum },
+    { name: "email", label: "E-Mail (für den Kontoauszug)", wert: m?.email, platzhalter: "optional" },
+    { name: "deckel_limit", label: "Eigenes Deckel-Limit in € (leer = Vereinsstandard, 0 = kein Limit)", typ: "betrag",
+      wert: m?.deckel_limit_cent != null ? komma(m.deckel_limit_cent) : "", voll: true },
     { name: "aktiv", label: "Aktiv (darf an der Kasse buchen)", typ: "check", wert: m ? m.aktiv : true, voll: true },
   ], async (d) => {
     await api(m ? `/api/admin/mitglieder/${m.id}` : "/api/admin/mitglieder", d);
@@ -263,6 +283,13 @@ function mitgliedDialog(m) {
   });
   // Chip-Leser sendet Enter – im Chip-Feld nicht das Formular absenden
   $("#dialog-form").elements.chip_uid.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
+}
+
+async function austritt(m) {
+  if (!confirm(`Austritt von ${m.vorname} ${m.nachname} buchen?\n\nChip, PIN, E-Mail und Geburtsdatum werden gelöscht, der Zugang gesperrt.\n` +
+    "Name, Mitgliedsnummer und Buchungen bleiben wegen der 10-jährigen Aufbewahrungspflicht erhalten.")) return;
+  try { await api(`/api/admin/mitglieder/${m.id}/austritt`, {}); toast("Austritt gebucht, persönliche Daten gelöscht.", true); neuLaden(); }
+  catch (e) { toast(e.message); }
 }
 
 async function pinReset(m) {
@@ -325,7 +352,7 @@ SEITEN.artikel = async (el) => {
     const s = $("#a-suche").value.toLowerCase();
     $("#a-liste").innerHTML = liste.filter((a) => !s || `${a.name} ${a.barcode || ""} ${a.kategorie}`.toLowerCase().includes(s)).map((a) => `
       <tr class="${!a.aktiv ? "inaktiv" : a.bestand <= a.mindestbestand ? "knapp" : ""}">
-        <td>${esc(a.name)}${a.schnelltaste ? ' <span class="marke ok">Schnelltaste</span>' : ""}${a.aktiv ? "" : ' <span class="marke">inaktiv</span>'}</td>
+        <td>${esc(a.name)}${a.altersgrenze ? ` <span class="marke warn">${a.altersgrenze}+</span>` : ""}${a.schnelltaste ? ' <span class="marke ok">Schnelltaste</span>' : ""}${a.aktiv ? "" : ' <span class="marke">inaktiv</span>'}</td>
         <td>${esc(a.kategorie)}</td><td>${esc(a.barcode || "—")}</td>
         <td class="r">${euro(a.preis_mitglied_cent)}</td><td class="r">${euro(a.preis_gast_cent)}</td><td class="r">${a.mwst_satz} %</td>
         <td class="r"><b>${a.bestand}</b></td><td class="r">${a.mindestbestand}</td>
@@ -357,6 +384,8 @@ function artikelDialog(a, neuerBarcode) {
     { name: "preis_gast", label: "Preis Gast (€)", typ: "betrag", wert: a ? komma(a.preis_gast_cent) : "", pflicht: true },
     { name: "mwst_satz", label: "MwSt-Satz", typ: "select", wert: a?.mwst_satz ?? 19, optionen: [[19, "19 %"], [7, "7 %"], [0, "0 % (steuerfrei)"]] },
     { name: "mindestbestand", label: "Mindestbestand (Warnung)", typ: "zahl", wert: a?.mindestbestand ?? 0 },
+    { name: "altersgrenze", label: "Jugendschutz", typ: "select", wert: a?.altersgrenze ?? 0,
+      optionen: [[0, "keine Altersgrenze"], [16, "ab 16 (Bier, Wein, Sekt)"], [18, "ab 18 (Spirituosen, Mischgetränke)"]] },
     ...(a ? [] : [{ name: "anfangsbestand", label: "Anfangsbestand", typ: "zahl", wert: 0 }]),
     { name: "schnelltaste", label: "Als Schnelltaste an der Kasse zeigen (für Artikel ohne Barcode)", typ: "check", wert: a?.schnelltaste, voll: true },
     { name: "aktiv", label: "Aktiv (verkäuflich)", typ: "check", wert: a ? a.aktiv : true, voll: true },
@@ -515,6 +544,7 @@ SEITEN.berichte = async (el) => {
         <button class="btn" data-export="artikel">Umsatz je Artikel</button>
         <button class="btn" data-export="salden">Offene Deckel</button>
         <button class="btn" data-export="lager">Lagerbewegungen</button>
+        <button class="btn" data-export="barkasse">Barkasse</button>
         <button class="btn" data-export="protokoll">Änderungsprotokoll</button>
       </div></div>
     <div class="karte"><h2>Datensicherheit</h2>
@@ -531,14 +561,18 @@ SEITEN.berichte = async (el) => {
   };
   $("#b-zeigen").onclick = zeigen;
   $("#b-drucken").onclick = async () => { await zeigen(); drucken(berichtHtml(daten)); };
-  $("#b-kassenblatt").onclick = () => dialog("Kassenblatt drucken", [
-    { typ: "info", html: `<p>Zeitraum ${datum($("#b-von").value)} – ${datum($("#b-bis").value)}. Das Kassenblatt listet alle Bareinnahmen je Tag mit Belegnummer
-      sowie freie Zeilen für Ausgaben und Unterschriften.</p>` },
-    { name: "anfang", label: "Anfangsbestand Barkasse (€, optional)", typ: "betrag", voll: true },
-  ], async (d) => {
+  $("#b-kassenblatt").onclick = async () => {
     const k = await api(`/api/admin/kassenblatt?von=${$("#b-von").value}&bis=${$("#b-bis").value}`);
-    drucken(kassenblattHtml(k, Math.round(parseFloat((d.anfang || "0").replace(",", ".")) * 100) || 0));
-  }, "Drucken / PDF");
+    dialog("Kassenblatt drucken", [
+      { typ: "info", html: `<p>Zeitraum ${datum(k.von)} – ${datum(k.bis)}. Das Kassenblatt zeigt je Tag alle Bareinnahmen mit Belegnummer,
+        Ausgaben, Einlagen, Entnahmen und Tagesabschlüsse aus der Barkasse sowie Unterschriftsfelder.</p>
+        <p>Anfangsbestand laut System: <b>${euro(k.anfang_cent)}</b> (aus dem letzten Tagesabschluss vor dem Zeitraum).</p>` },
+      { name: "anfang", label: "Anderen Anfangsbestand verwenden (€, optional)", typ: "betrag", voll: true, platzhalter: komma(k.anfang_cent) },
+    ], async (d) => {
+      const anfang = d.anfang ? Math.round(parseFloat(d.anfang.replace(",", ".")) * 100) : k.anfang_cent;
+      drucken(kassenblattHtml(k, anfang));
+    }, "Drucken / PDF");
+  };
   el.querySelectorAll("[data-export]").forEach((b) => (b.onclick = () =>
     download(`/api/admin/export/${b.dataset.export}.csv?von=${$("#b-von").value}&bis=${$("#b-bis").value}`)));
   $("#b-pruefen").onclick = async () => {
@@ -552,43 +586,65 @@ SEITEN.berichte = async (el) => {
 };
 
 function kassenblattHtml(k, anfang) {
-  const tage = {};
-  k.zahlungen.forEach((z) => (tage[z.zeit.slice(0, 10)] ||= []).push(z));
+  // Alle Vorgänge der Barkasse in zeitlicher Reihenfolge, je Tag gruppiert
+  const ereignisse = [
+    ...k.zahlungen.map((z) => ({ art: "zahlung", zeit: z.zeit, tag: z.zeit.slice(0, 10), z })),
+    ...k.bewegungen.map((b) => ({ art: "bewegung", zeit: b.zeit, tag: b.datum, b })),
+    ...k.abschluesse.map((a) => ({ art: "abschluss", zeit: a.zeit, tag: a.zeit.slice(0, 10), a })),
+  ].sort((x, y) => (x.tag + x.zeit).localeCompare(y.tag + y.zeit));
   const verzehr = Object.fromEntries(k.verzehr.map((v) => [v.tag, v.betrag_cent]));
-  let bestand = anfang, bar = 0, unbar = 0;
-  const leer = (n) => Array.from({ length: n }, () => '<tr class="leerzeile"><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>').join("");
-  const tageHtml = Object.keys({ ...tage, ...verzehr }).sort().map((tag) => {
-    const liste = tage[tag] || [];
+  const tage = [...new Set([...ereignisse.map((e) => e.tag), ...Object.keys(verzehr)])].sort();
+  const BEWEGUNG = { ausgabe: "Ausgabe", einlage: "Einlage", entnahme: "Entnahme", storno: "Storno" };
+  let bestand = anfang, bar = 0, unbar = 0, ein = 0, aus = 0, korrektur = 0, letzterIst = null;
+  const tageHtml = tage.map((tag) => {
     let tagBar = 0;
-    const zeilen = liste.map((z) => {
-      const istBar = z.zahlart === "bar";
-      if (istBar) { tagBar += z.betrag_cent; bestand += z.betrag_cent; bar += z.betrag_cent; } else unbar += z.betrag_cent;
-      return `<tr><td>${z.id}</td><td>${z.zeit.slice(11, 16)}</td><td>${esc(z.mitgliedsnr)} ${esc(z.vorname)} ${esc(z.nachname)}${z.typ === "zahlung_storno" ? " (Storno zu " + z.bezug_id + ")" : ""}</td>
-        <td>${esc(z.zahlart)}${z.b_vorname ? " · bestätigt " + esc(z.b_vorname) + " " + esc(z.b_nachname) + (z.b_rolle === "mitglied" ? " (Mitglied)" : "") : ""}
-          ${z.rolle === "gast" && z.b_rolle === "mitglied" && z.typ === "zahlung" ? (z.geprueft_von ? `<br><small>✓ geprüft: ${esc(z.geprueft_von)}</small>` : "<br><small><b>⚠ Prüfung durch Vorstand offen</b></small>") : ""}</td>
-        <td class="r">${istBar ? euro(z.betrag_cent) : ""}</td><td class="r">${istBar ? "" : euro(z.betrag_cent)}</td></tr>`;
+    const zeilen = ereignisse.filter((e) => e.tag === tag).map((e) => {
+      if (e.art === "zahlung") {
+        const z = e.z, istBar = z.zahlart === "bar";
+        if (istBar) { tagBar += z.betrag_cent; bestand += z.betrag_cent; bar += z.betrag_cent; } else unbar += z.betrag_cent;
+        return `<tr><td>${z.id}</td><td>${z.zeit.slice(11, 16)}</td><td>${esc(z.mitgliedsnr)} ${esc(z.vorname)} ${esc(z.nachname)}${z.typ === "zahlung_storno" ? " (Storno zu " + z.bezug_id + ")" : ""}</td>
+          <td>${esc(z.zahlart)}${z.b_vorname ? " · bestätigt " + esc(z.b_vorname) + " " + esc(z.b_nachname) + (z.b_rolle === "mitglied" ? " (Mitglied)" : "") : ""}
+            ${z.rolle === "gast" && z.b_rolle === "mitglied" && z.typ === "zahlung" ? (z.geprueft_von ? `<br><small>✓ geprüft: ${esc(z.geprueft_von)}</small>` : "<br><small><b>⚠ Prüfung durch Vorstand offen</b></small>") : ""}</td>
+          <td class="r">${istBar ? euro(z.betrag_cent) : ""}</td><td class="r"></td><td class="r">${istBar ? "" : euro(z.betrag_cent)}</td></tr>`;
+      }
+      if (e.art === "bewegung") {
+        const b = e.b;
+        bestand += b.betrag_cent;
+        if (b.typ === "storno") korrektur += b.betrag_cent; else if (b.betrag_cent > 0) ein += b.betrag_cent; else aus -= b.betrag_cent;
+        return `<tr><td>K${b.id}</td><td>${b.zeit.slice(11, 16)}</td><td>${BEWEGUNG[b.typ]}: ${esc(b.zweck)}${b.empfaenger ? " · " + esc(b.empfaenger) : ""}</td>
+          <td>${b.beleg_nr ? "Beleg " + esc(b.beleg_nr) : ""}${b.vorname ? " · " + esc(b.vorname) + " " + esc(b.nachname) : ""}</td>
+          <td class="r">${b.betrag_cent > 0 ? euro(b.betrag_cent) : ""}</td><td class="r">${b.betrag_cent < 0 ? euro(-b.betrag_cent) : ""}</td><td></td></tr>`;
+      }
+      const a = e.a;
+      bestand = a.ist_cent; letzterIst = a;
+      return `<tr class="abschluss"><td>A${a.id}</td><td>${a.zeit.slice(11, 16)}</td><td colspan="2"><b>Tagesabschluss:</b> gezählt ${euro(a.ist_cent)}, Soll ${euro(a.soll_cent)},
+        Differenz ${euro(a.differenz_cent)}${a.notiz ? " – " + esc(a.notiz) : ""}${a.vorname ? " · " + esc(a.vorname) + " " + esc(a.nachname) : ""}</td><td></td><td></td><td></td></tr>`;
     }).join("");
     return `<section class="kb-tag"><h2>${new Date(tag + "T00:00").toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" })}</h2>
       <p class="gedimmt">Verzehr auf Deckel an diesem Tag: ${euro(verzehr[tag] || 0)}</p>
-      <table><thead><tr><th>Beleg</th><th>Uhrzeit</th><th>Mitglied</th><th>Art</th><th class="r">Einnahme bar</th><th class="r">unbar</th></tr></thead>
-      <tbody>${zeilen || '<tr><td colspan="6" class="gedimmt">Keine Zahlungseingänge</td></tr>'}
-      <tr><th colspan="4">Summe Bareinnahmen des Tages</th><th class="r">${euro(tagBar)}</th><th></th></tr>
-      <tr><th colspan="4">Kassenbestand laut System nach diesem Tag</th><th class="r">${euro(bestand)}</th><th></th></tr></tbody></table></section>`;
+      <table><thead><tr><th>Beleg</th><th>Uhrzeit</th><th>Vorgang</th><th>Art</th><th class="r">Einnahme bar</th><th class="r">Ausgabe bar</th><th class="r">unbar</th></tr></thead>
+      <tbody>${zeilen || '<tr><td colspan="7" class="gedimmt">Keine Kassenvorgänge</td></tr>'}
+      <tr><th colspan="4">Summe Bareinnahmen des Tages</th><th class="r">${euro(tagBar)}</th><th></th><th></th></tr>
+      <tr><th colspan="4">Kassenbestand laut System nach diesem Tag</th><th class="r">${euro(bestand)}</th><th></th><th></th></tr></tbody></table></section>`;
   }).join("");
+  const leer = (n) => Array.from({ length: n }, () => '<tr class="leerzeile"><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>').join("");
   return `<div class="bericht kassenblatt">
     <h1>Kassenblatt – ${esc(k.vereinsname)}</h1>
     <p>Zeitraum ${datum(k.von)} bis ${datum(k.bis)} · erstellt ${zeit(k.erstellt)}</p>
     <table><tbody>
       <tr><td>Anfangsbestand Barkasse</td><td class="r">${euro(anfang)}</td></tr>
       <tr><td>+ Bareinnahmen im Zeitraum</td><td class="r">${euro(bar)}</td></tr>
-      <tr><td>− Ausgaben (siehe unten, handschriftlich)</td><td class="r">________________</td></tr>
-      <tr><th>= Soll-Endbestand</th><th class="r">${euro(anfang + bar)} − Ausgaben</th></tr>
-      <tr><td>Ist-Endbestand (gezählt)</td><td class="r">________________</td></tr>
+      <tr><td>+ Einlagen (z. B. Wechselgeld)</td><td class="r">${euro(ein)}</td></tr>
+      <tr><td>− Ausgaben und Entnahmen</td><td class="r">${euro(aus)}</td></tr>
+      ${korrektur ? `<tr><td>± Stornos von Barkassen-Einträgen</td><td class="r">${euro(korrektur)}</td></tr>` : ""}
+      <tr><th>= Kassenbestand laut System am Ende</th><th class="r">${euro(bestand)}</th></tr>
+      <tr><td>Zuletzt gezählt (Tagesabschluss)</td><td class="r">${letzterIst ? euro(letzterIst.ist_cent) + " am " + zeit(letzterIst.zeit) : "________________"}</td></tr>
       <tr><td>Unbare Zahlungseingänge (Überweisung/PayPal, zur Info)</td><td class="r">${euro(unbar)}</td></tr>
     </tbody></table>
     ${tageHtml || '<p class="gedimmt">Keine Buchungen im Zeitraum.</p>'}
-    <section><h2>Ausgaben aus der Barkasse</h2>
-      <table><thead><tr><th>Datum</th><th>Beleg-Nr.</th><th>Zweck / Empfänger</th><th></th><th class="r">Betrag</th><th>Kürzel</th></tr></thead><tbody>${leer(8)}</tbody></table></section>
+    <section><h2>Nachträge (handschriftlich)</h2>
+      <table><thead><tr><th>Datum</th><th>Beleg-Nr.</th><th>Zweck / Empfänger</th><th></th><th class="r">Betrag</th><th>Kürzel</th></tr></thead><tbody>${leer(4)}</tbody></table>
+      <p class="gedimmt">Ausgaben bitte möglichst direkt in der Verwaltung unter „Barkasse“ erfassen.</p></section>
     <section class="unterschriften"><div>Kassenwart</div><div>Kassenprüfer / Vorstand</div></section>
   </div>`;
 }
@@ -609,6 +665,13 @@ function berichtHtml(d) {
     <section><h2>Umsatz je Artikel</h2><table><thead><tr><th>Artikel</th><th>Preis</th><th class="r">MwSt</th><th class="r">Menge</th><th class="r">Umsatz</th></tr></thead><tbody>
       ${d.artikel.map((a) => `<tr><td>${esc(a.artikelname)}</td><td>${a.gastpreis ? "Gast" : "Mitglied"}</td><td class="r">${a.mwst_satz} %</td><td class="r">${a.menge}</td><td class="r">${euro(a.betrag_cent)}</td></tr>`).join("") || '<tr><td colspan="5" class="gedimmt">Keine Verkäufe</td></tr>'}
     </tbody></table></section>
+    ${d.startgelder.length ? `<section><h2>Startgelder</h2><table><thead><tr><th>Turnier</th><th class="r">Teilnehmer</th><th class="r">Betrag</th></tr></thead><tbody>
+      ${d.startgelder.map((t) => `<tr><td>${esc(t.artikelname.replace(/^Startgeld: /, ""))}</td><td class="r">${t.anzahl}</td><td class="r">${euro(t.betrag_cent)}</td></tr>`).join("")}
+      <tr><th>Summe</th><th></th><th class="r">${euro(summe(d.startgelder, "betrag_cent"))}</th></tr></tbody></table></section>` : ""}
+    <section><h2>Vereinsbewirtung (Eigenverbrauch, nicht im Umsatz)</h2><table><thead><tr><th>Vereinskonto</th><th>Artikel</th><th class="r">Menge</th><th class="r">Wert</th></tr></thead><tbody>
+      ${d.bewirtung.map((b) => `<tr><td>${esc(b.konto)}</td><td>${esc(b.artikelname)}</td><td class="r">${b.menge}</td><td class="r">${euro(b.betrag_cent)}</td></tr>`).join("") || '<tr><td colspan="4" class="gedimmt">Keine Bewirtung</td></tr>'}
+      <tr><th>Summe</th><th></th><th></th><th class="r">${euro(summe(d.bewirtung, "betrag_cent"))}</th></tr></tbody></table>
+      <p class="gedimmt">Gutschriften an Mitglieder (z. B. Helfer-Freigetränke): ${d.gutschriften.anzahl} über ${euro(d.gutschriften.betrag_cent)}, gegengebucht auf Vereinskonten.</p></section>
     <section><h2>Offene Deckel zum ${datum(d.bis)}</h2><table><thead><tr><th>Nr.</th><th>Name</th><th class="r">Saldo</th></tr></thead><tbody>
       ${d.salden.map((s) => `<tr><td>${esc(s.mitgliedsnr)}</td><td>${esc(s.nachname)}, ${esc(s.vorname)}</td><td class="r">${euro(s.saldo_cent)}</td></tr>`).join("") || '<tr><td colspan="3" class="gedimmt">Keine offenen Deckel</td></tr>'}
       <tr><th></th><th>Summe</th><th class="r">${euro(summe(d.salden, "saldo_cent"))}</th></tr></tbody></table></section>

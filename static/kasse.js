@@ -13,6 +13,9 @@ let zahlBetrag = 0;
 let letzteAktivitaet = Date.now();
 let scanPuffer = "";
 let fertigTimer = null;
+let runde = 1;              // "Runde ausgeben": Anzahl Personen
+let letzterBeleg = null;    // für "Beleg drucken"
+let fertigDanach = null;    // was nach der Bestätigungsseite passiert
 
 // ---------------------------------------------------------------- API
 async function api(pfad, daten) {
@@ -55,8 +58,9 @@ function zeige(name) {
 }
 
 function zuruecksetzen() {
-  token = null; mitglied = null; saldo = 0; warenkorb = []; np = null;
+  token = null; mitglied = null; saldo = 0; warenkorb = []; np = null; runde = 1;
   $("#gast-toggle").checked = false;
+  $("#bewirtung-toggle").checked = false;
   clearTimeout(fertigTimer);
   zeige("start");
 }
@@ -68,18 +72,43 @@ async function abmelden() {
 
 function hauptZeigen() {
   $("#h-name").textContent = `${mitglied.vorname} ${mitglied.nachname}`;
-  $("#h-saldo").textContent = euro(saldo);
+  $("#h-saldo").textContent = euro(saldo) + (mitglied.limit_cent ? ` (Limit ${euro(mitglied.limit_cent)})` : "");
   $("#gast-schalter").hidden = mitglied.rolle === "gast";
   $("#btn-gast").hidden = mitglied.rolle === "gast";
+  // Bewirtung: nur Vorstand/Admin dürfen auf ein Vereinskonto buchen
+  const darfBewirten = ["vorstand", "admin"].includes(mitglied.rolle) && (info.vereinskonten || []).length > 0;
+  $("#bewirtung-schalter").hidden = !darfBewirten;
+  if (darfBewirten) $("#bewirtung-konto").innerHTML = info.vereinskonten.map((k) => `<option value="${k.id}">${esc(k.vorname)} ${esc(k.nachname)}</option>`).join("");
   renderWarenkorb();
   renderSchnelltasten();
   zeige("haupt");
 }
 
-function fertig(titel, text, danach = zuruecksetzen) {
+function fertig(titel, text, danach = zuruecksetzen, beleg = null) {
   $("#f-titel").textContent = titel; $("#f-text").textContent = text;
+  letzterBeleg = beleg; fertigDanach = danach;
+  const modus = info.beleg_modus || "frage";
+  $("#f-beleg").hidden = !(beleg && modus === "frage");
   zeige("fertig"); ton(true);
-  fertigTimer = setTimeout(danach, 3500);
+  if (beleg && modus === "immer") belegDrucken(beleg);
+  fertigTimer = setTimeout(danach, beleg && modus === "frage" ? 6000 : 3500);
+}
+
+// ---------------------------------------------------------------- Beleg
+function belegDrucken(b) {
+  if (!b) return;
+  const z = (t) => new Date(t).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+  $("#beleg").innerHTML = `<h3>${esc(b.vereinsname)}</h3>
+    <div class="mitte">${esc(b.titel)} · Nr. ${esc(b.bon_nr)}<br>${z(b.zeit)}<br>${esc(b.kunde)}</div>
+    <div class="linie"></div>
+    <table>${b.positionen.map((p) => `<tr><td>${p.menge ? p.menge + "× " : ""}${esc(p.name)}${p.gast ? " (Gast)" : ""}</td>
+      <td class="r">${euro(p.betrag_cent)}</td></tr>`).join("")}
+    <tr><td colspan="2"><div class="linie"></div></td></tr>
+    <tr class="summe-zeile"><td>Summe</td><td class="r">${euro(b.summe_cent)}</td></tr>
+    ${b.mwst.map((m) => `<tr><td>enth. ${String(m.satz).replace(".", ",")} % MwSt</td><td class="r">${euro(m.steuer_cent)}</td></tr>`).join("")}</table>
+    <div class="linie"></div>
+    <div class="mitte">${b.titel === "Quittung" ? "Betrag dankend erhalten." : b.titel === "Bewirtungsbeleg" ? "Als Vereinsbewirtung gebucht." : "Auf den Deckel gebucht."}${b.notiz ? "<br>" + esc(b.notiz) : ""}</div>`;
+  setTimeout(() => window.print(), 50);
 }
 
 // ---------------------------------------------------------------- Anmeldung
@@ -155,6 +184,13 @@ async function npOk() {
       }
       case "vorstand-pin":
         return vorstandBestaetigt({ pin: w });
+      case "runde": {
+        const n = parseInt(w, 10);
+        if (!(n >= 2 && n <= 50)) return toast("Bitte 2 bis 50 Personen eingeben.");
+        runde = n;
+        warenkorb.forEach((p) => (p.menge *= n));
+        return hauptZeigen();
+      }
     }
   } catch (e) {
     toast(e.message);
@@ -178,7 +214,8 @@ function npAbbrechen() {
 
 // ---------------------------------------------------------------- Warenkorb
 function preisVon(a, gast) { return gast ? a.preis_gast_cent : a.preis_mitglied_cent; }
-function istGast() { return mitglied.rolle === "gast" || $("#gast-toggle").checked; }
+function istGast() { return mitglied.rolle === "gast" || ($("#gast-toggle").checked && !bewirtungAktiv()); }
+function bewirtungAktiv() { return $("#bewirtung-toggle").checked && !$("#bewirtung-schalter").hidden; }
 
 function hinzufuegen(a) {
   const gast = istGast();
@@ -202,6 +239,10 @@ function renderWarenkorb() {
   $("#wk-summe").textContent = euro(summe);
   $("#wk-leer").hidden = warenkorb.length > 0;
   $("#btn-buchen").disabled = warenkorb.length === 0;
+  $("#btn-runde").disabled = warenkorb.length === 0 || runde > 1;
+  $("#runde-info").textContent = runde > 1 ? `Runde für ${runde} Personen` : "";
+  const bewirtung = $("#bewirtung-toggle").checked && !$("#bewirtung-schalter").hidden;
+  $("#btn-buchen").textContent = bewirtung ? "Als Bewirtung buchen" : "Auf meinen Deckel buchen";
 }
 
 function renderSchnelltasten() {
@@ -216,19 +257,23 @@ async function buchen(danachAbmelden = false) {
   try {
     const r = await api("/api/kasse/buchen", {
       positionen: warenkorb.map((p) => ({ artikel_id: p.artikel.id, menge: p.menge, gast: p.gast })),
+      runde, konto_id: bewirtungAktiv() ? +$("#bewirtung-konto").value : null,
     });
-    saldo = r.saldo_cent; warenkorb = [];
+    saldo = r.saldo_cent; warenkorb = []; runde = 1;
+    $("#bewirtung-toggle").checked = false;
+    const text = r.konto ? `${euro(r.summe_cent)} als Bewirtung auf „${r.konto}“ gebucht.`
+                         : `${euro(r.summe_cent)} gebucht. Offener Deckel: ${euro(saldo)}`;
     if (danachAbmelden) {
       await api("/api/kasse/logout", {}).catch(() => {});
-      fertig("Gebucht – bis bald!", `${euro(r.summe_cent)} gebucht. Offener Deckel: ${euro(saldo)}`);
+      fertig("Gebucht – bis bald!", text, zuruecksetzen, r.beleg);
     } else {
-      fertig("Gebucht", `${euro(r.summe_cent)} gebucht. Offener Deckel: ${euro(saldo)}`, abmelden);
+      fertig("Gebucht", text, abmelden, r.beleg);
     }
   } catch (e) { toast(e.message); }
 }
 
 // ---------------------------------------------------------------- Konto, Storno, Bezahlen
-const TYP = { verkauf: "Kauf", storno: "Storno", zahlung: "Zahlung", zahlung_storno: "Zahlungsstorno" };
+const TYP = { verkauf: "Kauf", storno: "Storno", zahlung: "Zahlung", zahlung_storno: "Zahlungsstorno", gutschrift: "Gutschrift", startgeld: "Startgeld" };
 
 const ZEITRAUM = { offen: "Seit letzter Abrechnung", monat: "Dieser Monat", vormonat: "Letzter Monat", "3monate": "Letzte 3 Monate", jahr: "Dieses Jahr" };
 const datumKurz = (d) => new Date(d + "T00:00").toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -307,9 +352,10 @@ async function vorstandBestaetigt(vorstand) {
     saldo = r.saldo_cent;
     if (r.gast_beendet) {
       token = null;
-      return fertig("Danke für deinen Besuch!", `${euro(zahlBetrag)} bar erhalten, bestätigt von ${r.bestaetigt_von}. Der Gastzugang ist beendet.`);
+      return fertig("Danke für deinen Besuch!", `${euro(zahlBetrag)} bar erhalten, bestätigt von ${r.bestaetigt_von}. Der Gastzugang ist beendet.`, zuruecksetzen, r.quittung);
     }
-    fertig("Zahlung bestätigt", `${euro(zahlBetrag)} bar erhalten, bestätigt von ${r.bestaetigt_von}. Offener Deckel: ${euro(saldo)}`, hauptZeigen);
+    fertig("Zahlung bestätigt", `${euro(zahlBetrag)} bar erhalten, bestätigt von ${r.bestaetigt_von}. ` +
+      (saldo < 0 ? `Guthaben: ${euro(-saldo)}` : `Offener Deckel: ${euro(saldo)}`), hauptZeigen, r.quittung);
   } catch (e) {
     toast(e.message);
     zeige("vorstand");
@@ -331,6 +377,14 @@ async function codeVerarbeiten(code) {
     } catch (e) { toast(e.message); }
   }
 }
+
+document.addEventListener("change", (e) => {
+  if (e.target.id === "bewirtung-toggle" || e.target.id === "bewirtung-konto") {
+    if (e.target.id === "bewirtung-toggle" && e.target.checked) $("#gast-toggle").checked = false;
+    renderWarenkorb();
+  }
+  if (e.target.id === "gast-toggle" && e.target.checked) { $("#bewirtung-toggle").checked = false; renderWarenkorb(); }
+});
 
 document.addEventListener("keydown", (e) => {
   letzteAktivitaet = Date.now();
@@ -382,6 +436,14 @@ document.addEventListener("click", (e) => {
     case "bezahlen": return bezahlenStarten();
     case "vorstand-pin": return numpad({ zweck: "vorstand-pin", titel: mitglied.rolle === "gast" ? "PIN des bestätigenden Mitglieds" : "PIN Vorstand", maske: true, max: 4 });
     case "gast-ausgeben": return gastAusgeben();
+    case "runde": return numpad({ zweck: "runde", titel: "Runde für wie viele Personen?",
+      hinweis: "Jeder Artikel im Warenkorb wird so oft gebucht – alles auf deinen Deckel.", max: 2 });
+    case "beleg-drucken":
+      clearTimeout(fertigTimer);
+      belegDrucken(letzterBeleg);
+      $("#f-beleg").hidden = true;
+      fertigTimer = setTimeout(fertigDanach || zuruecksetzen, 3000);
+      return;
     case "pin-aendern":
       return numpad({ zweck: "pin-alt", titel: "Aktuelle PIN eingeben", maske: true, max: 4 });
   }

@@ -140,3 +140,22 @@ dialog { border-top: 6px solid var(--verein); }
 /* Logo-Vorschau in den Einstellungen */
 .logo-vorschau { display: flex; align-items: center; gap: 1rem; padding: 1rem; border-radius: var(--radius);
   background: linear-gradient(100deg, #0b1a30, var(--verein)); }
+
+/* ---------- Erweiterungen: Statistik, Zählung, Auswahllisten, Etiketten */
+.balken { background: var(--verein-hell); border-radius: 4px; height: 14px; overflow: hidden; }
+.balken span { display: block; height: 100%; background: var(--verein); border-radius: 4px; }
+table.statistik td { border-bottom: 0; padding: .3rem .5rem; }
+.zaehl-raster { display: grid; grid-template-columns: repeat(5, 1fr); gap: .5rem; }
+.zaehl-raster input { width: 100%; }
+.zaehl-summe { font-size: 1.05rem; margin: .75rem 0 0; }
+.teilnehmer { max-height: 240px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: .25rem .75rem;
+  border: 1px solid var(--rand); border-radius: 8px; padding: .5rem; }
+tr.abschluss td { background: var(--verein-hell); }
+.etiketten { display: grid; grid-template-columns: repeat(3, 70mm); grid-auto-rows: 37mm; }
+.etikett { box-sizing: border-box; padding: 3mm 4mm; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; overflow: hidden; break-inside: avoid; border: 1px dashed #ddd; }
+.etikett b { font-size: 11pt; line-height: 1.1; }
+.etikett span { font-size: 8pt; color: #444; margin: 1mm 0; }
+.etikett .barcode { width: 46mm; height: auto; }
+.code-text { font-family: monospace; font-size: 12pt; }
+@media print { .etikett { border: 0; } }

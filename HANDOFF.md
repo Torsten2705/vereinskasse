@@ -1,6 +1,6 @@
 # Handoff – Vereinskasse
 
-Stand: 30.11.2026 · Repository: https://github.com/Torsten2705/vereinskasse (öffentlich, Branch `main`)
+Stand: 01.12.2026 · Repository: https://github.com/Torsten2705/vereinskasse (öffentlich, Branch `main`)
 
 Diese Datei ist der Einstieg für die nächste Arbeitssitzung (Mensch oder Claude). Zuerst diese Datei lesen, dann `README.md`.
 
@@ -16,6 +16,8 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 - `server.py`: Router (`@route`), alle API-Endpunkte (`/api/kasse/*`, `/api/admin/*`), statische Dateien.
 - `db.py`: Schema und Migrationen (in `conn()`), Hashkette, PIN-HMAC, Gastzugänge, Backups, Demo-Daten.
 - `static/kasse.*`: Kassenoberfläche (Touch, hell im Vereinsdesign). `static/admin.*`: Verwaltung. `static/design.js`: Vereinsfarbe und Wappen für beide.
+- `static/admin-erweiterungen.js`: wird nach `admin.js` geladen und hängt sich an dessen `SEITEN`/Hilfsfunktionen: Barkasse, Statistik, Vereinskonten, Gutschrift, Startgeld, Etiketten (EAN-13-SVG), Einstellungen für Limit/Beleg/Sicherung/E-Mail.
+- `db.py` → `_migrieren()`: Tabellen, deren Definition in `SCHEMA` sich geändert hat (mitglieder, artikel, journal, kassenabschluss), werden beim Start neu aufgebaut (Daten und Hashkette bleiben). Neue Spalten/CHECKs also einfach in `SCHEMA` eintragen.
 - Start: `python3 server.py [--demo] [--port 8080]`. Die Datenbank liegt in `daten/vereinskasse.db` (Pfad per Umgebungsvariable `VEREINSKASSE_DB` änderbar).
 - `daten/` ist per `.gitignore` ausgeschlossen (DB, `pin.key`, Backups). **Niemals einchecken.**
 - Scanner und Chip-Leser arbeiten als USB-Tastatur (HID): Code + Enter. Die Kasse fängt das global per `keydown` ab.
@@ -37,6 +39,19 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 | Verzehr-Übersicht | Kasse → Mein Konto: „Seit letzter Abrechnung“ (seit der Deckel zuletzt 0 war, auch über mehrere Monate), Monat, Vormonat, 3 Monate, Jahr |
 | Kassenblatt | Druckbar: Bareinnahmen je Tag mit Beleg-Nr., laufender Bestand, Ausgaben-Leerzeilen, Unterschriften |
 | Lager | Automatisch bei Verkauf/Storno. „Wareneingang scannen“ (+6/+12/+24, unbekannter Barcode → neuer Artikel), Inventur, Schwund |
+| Deckel-Limit | Standard 50 € (Einstellung `deckel_limit_euro`, 0 = aus), je Mitglied überschreibbar (`deckel_limit_cent`, 0 = kein Limit). Vereinskonten haben nie ein Limit |
+| Jugendschutz | Artikel `altersgrenze` 0/16/18. Greift nur, wenn das Geburtsdatum eingetragen ist (unbekannt = erlaubt). Geprüft beim Scannen und beim Buchen |
+| Runde ausgeben | Multipliziert die Mengen im Warenkorb mit N Personen, alles auf den eigenen Deckel, Notiz „Runde für N Personen“ |
+| Bewirtung | Vereinskonten = Mitglieder mit `rolle='konto'` (V001 „Bewirtung“ wird automatisch angelegt). Nur Vorstand/Admin buchen an der Kasse darauf. Zählen **nicht** als Umsatz (`UMSATZ`-Bedingung in server.py), eigener Abschnitt im Bericht |
+| Gutschrift | Zwei Journalzeilen `typ='gutschrift'` mit gleicher Bon-Nr.: Mitglied −X, Vereinskonto +X. Storno storniert beide. Vier-Augen gilt |
+| Startgeld | `typ='startgeld'` je Teilnehmer, ohne MwSt, eigener Abschnitt im Bericht |
+| Barkasse | Tabelle `barkasse` (ausgabe/einlage/entnahme/storno, Betrag = Wirkung auf den Bestand). Soll-Bestand = letzter Tagesabschluss + Barzahlungen + Barkasse **seit den im Abschluss gespeicherten IDs** (`journal_bis_id`, `barkasse_bis_id`, nicht per Uhrzeit) |
+| Tagesabschluss | Zählung nach Stückelung, Differenz braucht Erklärung, unveränderbar |
+| Beleg | Einstellung `beleg_modus` aus/frage/immer. Druck per `window.print()` mit 80-mm-Druck-CSS, im Kiosk mit `--kiosk-printing` ohne Dialog |
+| E-Mail | Kontoauszug als Text-Mail über SMTP (`smtplib`), Passwort wird nie an die Oberfläche zurückgegeben. Automatisch am 1. des Monats, wenn `mail_automatisch=1` |
+| Sicherung extern | `backup_ziel` (USB/Netzlaufwerk), stündlich kopiert, Warnung in der Übersicht nach 2 Tagen ohne Erfolg |
+| DSGVO | Austritt löscht Chip/PIN/E-Mail/Geburtsdatum, Name und Buchungen bleiben (Aufbewahrung 10 Jahre). Auskunft als JSON |
+| Etiketten | Interne Barcodes `20` + 10-stellige Artikel-ID + Prüfziffer (EAN-13), Druck A4 3 × 8 |
 | Rechte | Admin: alles. Vorstand: Zahlungen, Artikel/Lager, Berichte, Storno, Gastzahlungen prüfen. Mitglieder/PIN-Reset/Einstellungen/Backup **nur Admin** |
 
 ## Design (Vereinsdesign PBC Gelnhausen)
@@ -57,16 +72,18 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 
 ## Datenmodell (Kurzfassung)
 
-- `mitglieder`: rolle ∈ mitglied/gast/vorstand/admin, `chip_uid`, `pin_hash` (HMAC, UNIQUE), `pin_temporaer`, `gast_pin` (Klartext, nur bei Gästen), `ausgegeben_von`/`ausgegeben_am` (Gäste)
-- `artikel`: Preis Mitglied/Gast in Cent, `mwst_satz`, `bestand`, `mindestbestand`, `schnelltaste`
-- `journal`: typ ∈ verkauf/storno/zahlung/zahlung_storno. `betrag_cent` > 0 = Forderung, < 0 = Zahlung. Saldo = SUM(betrag_cent)
-- `lagerbewegungen`, `protokoll`, `zahlung_pruefung`, `einstellungen`
+- `mitglieder`: rolle ∈ mitglied/gast/vorstand/admin/konto, `chip_uid`, `pin_hash` (HMAC, UNIQUE), `pin_temporaer`, `gast_pin` (Klartext, nur bei Gästen), `ausgegeben_von`/`ausgegeben_am` (Gäste), `geburtsdatum`, `email`, `deckel_limit_cent`, `ausgetreten_am`
+- `artikel`: Preis Mitglied/Gast in Cent, `mwst_satz`, `bestand`, `mindestbestand`, `schnelltaste`, `altersgrenze`
+- `journal`: typ ∈ verkauf/storno/zahlung/zahlung_storno/gutschrift/startgeld. `betrag_cent` > 0 = Forderung, < 0 = Zahlung/Gutschrift. Saldo = SUM(betrag_cent). Umsatz = verkauf/storno **mit** `artikel_id`, ohne Vereinskonten
+- `barkasse`, `kassenabschluss` (mit `journal_bis_id`/`barkasse_bis_id`), `lagerbewegungen`, `protokoll`, `zahlung_pruefung`, `einstellungen`
 
 ## Testen
 
 - Demo: `VEREINSKASSE_DB=/tmp/test.db python3 server.py --demo --port 8099`
-- Demo-Zugänge: 1001 Anna (Admin, Chip 0001234567, PIN 1357) · 1002 Bernd (Vorstand, 0002345678, 2468) · 1003 Clara (Mitglied, 0003456789, 3579) · 1004 Dieter (Mitglied, 0004567890, ohne PIN) · Gäste G001–G010 (PINs in der Verwaltung)
-- Demo-Barcodes: 4001234567890 Pils, …891 Weizen, …892 Cola, …893 Wasser, …894 Apfelschorle, …895 Chips, …896 Schokoriegel
+- Demo-Zugänge: 1001 Anna (Admin, Chip 0001234567, PIN 1357) · 1002 Bernd (Vorstand, 0002345678, 2468) · 1003 Clara (Mitglied, 0003456789, 3579, E-Mail clara@example.org) · 1004 Dieter (Mitglied, 0004567890, ohne PIN) · 1005 Emil (16 Jahre, 0005678901, 4826) · Gäste G001–G010 · Vereinskonto V001
+- Demo-Barcodes: 4001234567890 Pils (16+), …891 Weizen (16+), …892 Cola, …893 Wasser, …894 Apfelschorle, …895 Chips, …896 Schokoriegel, …897 Kräuterlikör (18+). Die Prüfziffern der Demo-Codes sind ausgedacht und ungültig, echte Artikel haben echte EANs
+- E-Mail lokal testen: `python3 -u -m smtpd -n -c DebuggingServer 127.0.0.1:1025` (Python 3.9) und in den Einstellungen Server 127.0.0.1, Port 1025, ohne TLS
+- Ein API-Testskript für alle Funktionen gab es am 01.12.2026 (Jugendschutz, Limit, Runde, Bewirtung, Gutschrift, Startgeld, Storno, Barkasse, Abschluss, Etiketten, Statistik, Austritt, Auskunft, Mail, Sicherung). Es lag nur im temporären Ordner, ist also **nicht im Repo**
 - Im Browser einen Scan simulieren: `KeyboardEvent("keydown")` je Zeichen + Enter dispatchen. Das „type“ des Browser-Tools löst keine keydown-Events aus.
 - Die PIN-Sperre liegt im Speicher: Ein Server-Neustart setzt sie zurück (praktisch beim Testen).
 - Es gibt noch **keine automatisierten Tests im Repo**. Bisher wurde manuell per API-Skript und im Browser getestet.
@@ -80,7 +97,9 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 5. Ggf. Gastname beim Ausgeben erfassen (bisher nur „Gast 01“ …).
 6. Automatisierte Tests ins Repo aufnehmen (die API-Testskripte lagen nur in einem temporären Ordner).
 7. Die Verwaltung ist nur per PIN geschützt, also **nicht ins Internet freigeben**. Für Fernzugriff später VPN oder HTTPS mit stärkerer Anmeldung.
-8. Kein Ausgaben-Modul (Barkasse-Ausgaben werden im Kassenblatt handschriftlich eingetragen).
+8. Billardtisch-Zeitabrechnung: vom Nutzer **vorerst zurückgestellt** (01.12.2026).
+9. Bondrucker und Etikettendruck mit echter Hardware testen. Die Druckränder hängen vom Drucker ab.
+10. Steuerliche Behandlung von Bewirtung, Freigetränken und Startgeldern mit dem Steuerberater klären.
 
 ## Arbeitsweise mit dem Nutzer
 

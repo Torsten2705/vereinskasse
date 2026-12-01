@@ -13,7 +13,9 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
+import shutil
 import sqlite3
 import threading
 from datetime import datetime
@@ -35,12 +37,19 @@ CREATE TABLE IF NOT EXISTS mitglieder (
     pin_hash        TEXT,
     pin_salt        TEXT,
     pin_temporaer   INTEGER NOT NULL DEFAULT 0,   -- 1 = vom Admin vergebene Einmal-PIN, muss geändert werden
-    rolle          TEXT NOT NULL DEFAULT 'mitglied'
-                    CHECK (rolle IN ('mitglied','gast','vorstand','admin')),
+    rolle           TEXT NOT NULL DEFAULT 'mitglied'
+                    CHECK (rolle IN ('mitglied','gast','vorstand','admin','konto')),  -- konto = Vereinskonto (Bewirtung)
     aktiv           INTEGER NOT NULL DEFAULT 1,
     fehlversuche    INTEGER NOT NULL DEFAULT 0,
     gesperrt_bis    TEXT,
-    erstellt_am     TEXT NOT NULL
+    erstellt_am     TEXT NOT NULL,
+    gast_pin        TEXT,
+    ausgegeben_von  INTEGER REFERENCES mitglieder(id),
+    ausgegeben_am   TEXT,
+    geburtsdatum    TEXT,                 -- für den Jugendschutz (JJJJ-MM-TT)
+    email           TEXT,                 -- für den Kontoauszug per E-Mail
+    deckel_limit_cent INTEGER,            -- eigenes Deckel-Limit; NULL = Vereinsstandard
+    ausgetreten_am  TEXT                  -- Austritt: persönliche Daten gelöscht (DSGVO)
 );
 
 CREATE TABLE IF NOT EXISTS artikel (
@@ -54,7 +63,8 @@ CREATE TABLE IF NOT EXISTS artikel (
     bestand             INTEGER NOT NULL DEFAULT 0,
     mindestbestand      INTEGER NOT NULL DEFAULT 0,
     schnelltaste        INTEGER NOT NULL DEFAULT 0,
-    aktiv               INTEGER NOT NULL DEFAULT 1
+    aktiv               INTEGER NOT NULL DEFAULT 1,
+    altersgrenze        INTEGER NOT NULL DEFAULT 0   -- 0, 16 (Bier/Wein) oder 18 (Spirituosen)
 );
 
 -- Finanzjournal: Verkäufe, Stornos und Zahlungen.
@@ -62,7 +72,7 @@ CREATE TABLE IF NOT EXISTS artikel (
 CREATE TABLE IF NOT EXISTS journal (
     id                INTEGER PRIMARY KEY,
     zeit              TEXT NOT NULL,
-    typ               TEXT NOT NULL CHECK (typ IN ('verkauf','storno','zahlung','zahlung_storno')),
+    typ               TEXT NOT NULL CHECK (typ IN ('verkauf','storno','zahlung','zahlung_storno','gutschrift','startgeld')),
     bon_nr            TEXT,
     mitglied_id       INTEGER NOT NULL REFERENCES mitglieder(id),
     artikel_id        INTEGER REFERENCES artikel(id),
@@ -120,6 +130,43 @@ BEGIN SELECT RAISE(ABORT, 'Prüfvermerke sind unveränderbar.'); END;
 CREATE TRIGGER IF NOT EXISTS pruefung_kein_delete BEFORE DELETE ON zahlung_pruefung
 BEGIN SELECT RAISE(ABORT, 'Prüfvermerke sind unveränderbar.'); END;
 
+-- Barkasse: Ausgaben, Einlagen (z. B. Wechselgeld) und Entnahmen (z. B. Einzahlung auf die Bank).
+-- Korrektur nur per Storno-Zeile (typ 'storno' mit bezug_id).
+CREATE TABLE IF NOT EXISTS barkasse (
+    id           INTEGER PRIMARY KEY,
+    zeit         TEXT NOT NULL,
+    datum        TEXT NOT NULL,
+    typ          TEXT NOT NULL CHECK (typ IN ('ausgabe','einlage','entnahme','storno')),
+    betrag_cent  INTEGER NOT NULL,        -- Wirkung auf den Kassenbestand: Einlage +, Ausgabe/Entnahme -
+    zweck        TEXT NOT NULL,
+    empfaenger   TEXT,
+    beleg_nr     TEXT,
+    erfasst_von  INTEGER REFERENCES mitglieder(id),
+    bezug_id     INTEGER REFERENCES barkasse(id)
+);
+CREATE TRIGGER IF NOT EXISTS barkasse_kein_update BEFORE UPDATE ON barkasse
+BEGIN SELECT RAISE(ABORT, 'Barkasse ist unveränderbar. Bitte Storno buchen.'); END;
+CREATE TRIGGER IF NOT EXISTS barkasse_kein_delete BEFORE DELETE ON barkasse
+BEGIN SELECT RAISE(ABORT, 'Barkasse ist unveränderbar. Bitte Storno buchen.'); END;
+
+-- Tagesabschluss: gezähltes Bargeld gegen den Soll-Bestand laut System
+CREATE TABLE IF NOT EXISTS kassenabschluss (
+    id           INTEGER PRIMARY KEY,
+    zeit         TEXT NOT NULL,
+    soll_cent    INTEGER NOT NULL,
+    ist_cent     INTEGER NOT NULL,
+    differenz_cent INTEGER NOT NULL,
+    zaehlung     TEXT,                    -- JSON: Stückelung
+    notiz        TEXT,
+    erstellt_von INTEGER REFERENCES mitglieder(id),
+    journal_bis_id  INTEGER NOT NULL DEFAULT 0,   -- letzte berücksichtigte Journal-Buchung
+    barkasse_bis_id INTEGER NOT NULL DEFAULT 0    -- letzter berücksichtigter Barkassen-Eintrag
+);
+CREATE TRIGGER IF NOT EXISTS abschluss_kein_update BEFORE UPDATE ON kassenabschluss
+BEGIN SELECT RAISE(ABORT, 'Kassenabschlüsse sind unveränderbar.'); END;
+CREATE TRIGGER IF NOT EXISTS abschluss_kein_delete BEFORE DELETE ON kassenabschluss
+BEGIN SELECT RAISE(ABORT, 'Kassenabschlüsse sind unveränderbar.'); END;
+
 CREATE TABLE IF NOT EXISTS einstellungen (
     schluessel TEXT PRIMARY KEY,
     wert       TEXT NOT NULL
@@ -147,7 +194,20 @@ STANDARD_EINSTELLUNGEN = {
     "kasse_timeout_sekunden": "20",    # automatische Abmeldung an der Kasse
     "max_pin_fehlversuche": "5",       # falsche PINs an der Kasse (innerhalb von 10 Min.) bis zur Sperre
     "sperre_minuten": "2",             # so lange ist die PIN-Anmeldung danach gesperrt (Chip geht weiter)
+    "deckel_limit_euro": "50",         # Höchstbetrag offener Deckel je Mitglied (0 = kein Limit)
+    "beleg_modus": "frage",            # Beleg an der Kasse: aus | frage | immer
+    "backup_ziel": "",                 # zusätzlicher Sicherungsordner (USB-Stick, Netzlaufwerk)
+    "smtp_server": "",
+    "smtp_port": "587",
+    "smtp_benutzer": "",
+    "smtp_passwort": "",
+    "smtp_absender": "",
+    "smtp_tls": "1",
+    "mail_automatisch": "0",           # 1 = Kontoauszug des Vormonats am 1. automatisch versenden
 }
+
+# Einstellungen, die nie an die Oberfläche zurückgegeben werden
+GEHEIME_EINSTELLUNGEN = {"smtp_passwort"}
 
 # Leicht zu erratende PINs, die weder gewählt noch vergeben werden
 TRIVIALE_PINS = {"0000", "1111", "2222", "3333", "4444", "5555", "6666", "7777", "8888", "9999",
@@ -169,17 +229,58 @@ def conn():
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.execute("PRAGMA foreign_keys=ON")
         _conn.executescript(SCHEMA)
-        # Migrationen für Datenbanken älterer Versionen
-        spalten = {r["name"] for r in _conn.execute("PRAGMA table_info(mitglieder)")}
-        for name, typ in (("gast_pin", "TEXT"), ("ausgegeben_von", "INTEGER REFERENCES mitglieder(id)"), ("ausgegeben_am", "TEXT")):
-            if name not in spalten:
-                _conn.execute(f"ALTER TABLE mitglieder ADD COLUMN {name} {typ}")
+        # Migrationen für Datenbanken älterer Versionen: Tabellen, deren Definition sich geändert hat,
+        # werden neu aufgebaut (Daten und Hashkette bleiben unverändert erhalten).
+        _migrieren(_conn)
         # Alte, gesalzene PIN-Hashes sind mit der PIN-only-Anmeldung nicht nutzbar -> neu festlegen lassen
         _conn.execute("UPDATE mitglieder SET pin_hash=NULL, pin_salt=NULL WHERE pin_salt IS NOT NULL")
         _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_mitglieder_pin ON mitglieder(pin_hash)")
         for k, v in STANDARD_EINSTELLUNGEN.items():
             _conn.execute("INSERT OR IGNORE INTO einstellungen(schluessel, wert) VALUES (?,?)", (k, v))
+        # Es gibt immer mindestens ein Vereinskonto für Bewirtung und Gutschriften
+        if not _conn.execute("SELECT 1 FROM mitglieder WHERE rolle='konto'").fetchone():
+            _conn.execute("""INSERT INTO mitglieder(mitgliedsnr, vorname, nachname, rolle, erstellt_am)
+                             VALUES ('V001', 'Verein', 'Bewirtung', 'konto', ?)""", (jetzt(),))
     return _conn
+
+
+def _tabellen_def(name):
+    return re.search(rf"CREATE TABLE IF NOT EXISTS {name} \(.*?\n\);", SCHEMA, re.S).group(0)
+
+
+def _migrieren(c):
+    neu_bauen = []
+    for name in ("mitglieder", "artikel", "journal", "kassenabschluss"):
+        ist = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()[0]
+        soll = _tabellen_def(name).replace(f"IF NOT EXISTS {name}", name)
+        norm = lambda t: re.sub(r"--[^\n]*|\s+", "", t)
+        if norm(ist) != norm(soll):
+            neu_bauen.append(name)
+    if not neu_bauen:
+        return
+    c.execute("PRAGMA foreign_keys=OFF")
+    c.execute("PRAGMA legacy_alter_table=ON")
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        for name in neu_bauen:
+            c.execute(_tabellen_def(name).replace(f"IF NOT EXISTS {name}", f"{name}__neu"))
+            alt = [r[1] for r in c.execute(f"PRAGMA table_info({name})")]
+            gemeinsam = [r[1] for r in c.execute(f"PRAGMA table_info({name}__neu)") if r[1] in alt]
+            spalten = ",".join(gemeinsam)
+            c.execute(f"INSERT INTO {name}__neu ({spalten}) SELECT {spalten} FROM {name}")
+            c.execute(f"DROP TABLE {name}")
+            c.execute(f"ALTER TABLE {name}__neu RENAME TO {name}")
+        c.execute("COMMIT")
+    except Exception:
+        c.execute("ROLLBACK")
+        raise
+    finally:
+        c.execute("PRAGMA legacy_alter_table=OFF")
+        c.execute("PRAGMA foreign_keys=ON")
+    c.executescript(SCHEMA)   # Indizes und Trigger wiederherstellen
+    fehler = c.execute("PRAGMA foreign_key_check").fetchall()
+    if fehler:
+        raise RuntimeError(f"Migration: Fremdschlüssel verletzt: {fehler[:3]}")
 
 
 def q(sql, params=()):
@@ -356,6 +457,28 @@ def logo_pfad():
     return None
 
 
+def backup_extern():
+    """Kopiert die heutige Sicherung, den PIN-Schlüssel und das Logo in den eingestellten externen Ordner.
+    Gibt (ok, meldung) zurück. Ein nicht vorhandener Ordner (z. B. USB-Stick nicht eingesteckt) ist ein Fehler."""
+    ziel = (einstellung("backup_ziel") or "").strip()
+    if not ziel:
+        return None, "Kein externes Sicherungsziel eingestellt."
+    if not os.path.isdir(ziel):
+        return False, f"Sicherungsziel nicht erreichbar: {ziel}"
+    lokal = backup(os.path.join(os.path.dirname(DB_PFAD), "backups"))
+    try:
+        unterordner = os.path.join(ziel, "vereinskasse-sicherung")
+        os.makedirs(unterordner, exist_ok=True)
+        shutil.copy2(lokal, os.path.join(unterordner, os.path.basename(lokal)))
+        shutil.copy2(os.path.join(os.path.dirname(DB_PFAD), "pin.key"), os.path.join(unterordner, "pin.key"))
+        if logo_pfad():
+            shutil.copy2(logo_pfad(), os.path.join(unterordner, os.path.basename(logo_pfad())))
+    except OSError as e:
+        return False, f"Sicherung fehlgeschlagen: {e}"
+    ex("INSERT OR REPLACE INTO einstellungen(schluessel, wert) VALUES ('backup_extern_zuletzt', ?)", (jetzt(),))
+    return True, f"Gesichert nach {unterordner}"
+
+
 def backup(ziel_ordner):
     os.makedirs(ziel_ordner, exist_ok=True)
     schluessel_kopie = os.path.join(ziel_ordner, "pin.key")
@@ -391,21 +514,27 @@ def demo_daten():
             ("Bratwurst", None, "Speisen", 300, 350, 19, 40, 10, 1),
             ("Pommes", None, "Speisen", 250, 300, 19, 30, 10, 1),
             ("Kaffee", None, "Getränke", 100, 150, 19, 200, 20, 1),
+            ("Kräuterlikör 2cl", "4001234567897", "Getränke", 200, 250, 19, 20, 5, 0),
         ]
         for a in artikel:
             cur = c.execute("""INSERT INTO artikel(name, barcode, kategorie, preis_mitglied_cent, preis_gast_cent,
                                mwst_satz, bestand, mindestbestand, schnelltaste) VALUES (?,?,?,?,?,?,0,?,?)""",
                             (a[0], a[1], a[2], a[3], a[4], a[5], a[7], a[8]))
             lager_bewegen(c, cur.lastrowid, a[6], "wareneingang", notiz="Anfangsbestand (Demo)")
+        c.execute("UPDATE artikel SET altersgrenze=16 WHERE name IN ('Pils 0,5l','Weizen 0,5l')")
+        c.execute("UPDATE artikel SET altersgrenze=18 WHERE name='Kräuterlikör 2cl'")
         mitglieder = [
             ("1001", "Anna", "Becker", "0001234567", "1357", "admin"),
             ("1002", "Bernd", "Schulz", "0002345678", "2468", "vorstand"),
             ("1003", "Clara", "Wagner", "0003456789", "3579", "mitglied"),
             ("1004", "Dieter", "Hoffmann", "0004567890", None, "mitglied"),
+            ("1005", "Emil", "Jung", "0005678901", "4826", "mitglied"),
         ]
         for nr, vn, nn, chip, pin, rolle in mitglieder:
             c.execute("""INSERT INTO mitglieder(mitgliedsnr, vorname, nachname, chip_uid, pin_hash, rolle, erstellt_am)
                          VALUES (?,?,?,?,?,?,?)""", (nr, vn, nn, chip, pin_hashen(pin) if pin else None, rolle, jetzt()))
+        c.execute("UPDATE mitglieder SET geburtsdatum='1990-05-12', email='clara@example.org' WHERE mitgliedsnr='1003'")
+        c.execute("UPDATE mitglieder SET geburtsdatum='2010-03-01' WHERE mitgliedsnr='1005'")   # minderjährig
         gaeste_anlegen(c, 10)
         protokollieren(c, None, "demo_daten", {"hinweis": "Demo-Daten angelegt"})
     return True
