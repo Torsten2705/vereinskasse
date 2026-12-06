@@ -1,4 +1,4 @@
-"""Drehbuch des Erklärvideos: Szenen, Sprechertext (Stimme Anna), Bildfolge, Tipp-Animationen.
+"""Drehbuch des Erklärvideos: Szenen, Sprechertext (Stimme Helena), Bildfolge, Tipp-Animationen.
 Erzeugt ton/*.wav je Satz, ton.wav (Sprache + Musik gemischt) und zeitplan.json für den Video-Renderer."""
 import array, json, math, os, re, subprocess, wave
 
@@ -95,7 +95,7 @@ def sprechen(text, datei):
     s = text
     for alt, neu in AUSSPRACHE:
         s = s.replace(alt, neu)
-    subprocess.run(["say", "-v", "Anna", "-r", "168", "-o", datei, "--file-format=WAVE", f"--data-format=LEI16@{RATE}", s], check=True)
+    subprocess.run([os.path.join(HIER, "helena"), s, datei, str(RATE)], check=True)
     with wave.open(datei) as w:
         return w.getnframes() / w.getframerate()
 

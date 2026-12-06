@@ -1,6 +1,6 @@
 # Erklärvideo neu erzeugen (macOS)
 
-Das Erklärvideo („So funktioniert's“, ca. 4:20 min, Full HD, Stimme Anna, Untertitel) entsteht vollautomatisch
+Das Erklärvideo („So funktioniert's“, ca. 4:20 min, Full HD, Stimme Helena (natürliche Siri-Stimme), Untertitel) entsteht vollautomatisch
 aus der laufenden Demo-Kasse. Nötig: macOS mit Google Chrome und den Xcode-Befehlszeilenwerkzeugen (für `swift`).
 
 1. Demo-Kasse frisch starten und vorbereiten (aus dem Projektordner):
@@ -13,7 +13,8 @@ aus der laufenden Demo-Kasse. Nötig: macOS mit Google Chrome und den Xcode-Befe
    ```bash
    python3 aufnahmen.py      # Full-HD-Bildschirmfotos der Kasse und Verwaltung → bilder/
    python3 tafeln.py         # Titel-, Kapitel-, Vorteile- und Finanzamt-Tafeln → bilder/
-   python3 drehbuch.py       # Sprechertext je Satz (say -v Anna), Musik, ton.wav + zeitplan.json
+   swiftc -O helena.swift -o helena   # Sprachausgabe mit der Siri-Stimme Helena
+   python3 drehbuch.py       # Sprechertext je Satz (Helena), Musik, ton.wav + zeitplan.json
    swiftc -O video.swift -o videorenderer && ./videorenderer zeitplan.json ton.wav erklaervideo.mp4
    swiftc -O werkzeug.swift -o werkzeug
    ./werkzeug klein erklaervideo.mp4 erklaervideo_hd.mp4 1920 1080 2500000     # ca. 85 MB
