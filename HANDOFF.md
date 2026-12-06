@@ -1,22 +1,25 @@
 # Handoff – Vereinskasse
 
-Stand: 01.12.2026 · Repository: https://github.com/Torsten2705/vereinskasse (öffentlich, Branch `main`)
+Stand: 06.12.2026 · Repository: https://github.com/Torsten2705/vereinskasse (öffentlich, Branch `main`)
 
 Diese Datei ist der Einstieg für die nächste Arbeitssitzung (Mensch oder Claude). Zuerst diese Datei lesen, dann `README.md`.
 
-## Aktueller Stand (01.12.2026, Abend)
+## Aktueller Stand (06.12.2026)
 
-- **Code:** vollständig auf GitHub (`main`). Alle Funktionen aus diesem Dokument sind eingebaut und per API-Test sowie im Browser geprüft.
-  Nicht mit echter Hardware getestet (Scanner, Chip-Leser, Bondrucker, Etiketten).
+- **Code:** PayPal ist eingebaut (siehe Entscheidungen). Alles bis auf den letzten Handoff-Commit ist auf GitHub, wenn der Nutzer dem Push zugestimmt hat (`git status` prüfen).
+  Per API-Test und im Browser geprüft, **nicht** mit echter Hardware (Scanner, Chip-Leser, Bondrucker, Etiketten).
 - **Billardtisch-Zeitabrechnung:** vom Nutzer bewusst zurückgestellt.
-- **Präsentation für den Vorstand:** Folien-Artifact https://claude.ai/artifact/Rk9uBBFLZDYLnt53b6WvVy (18 Folien,
-  PBC-Design, Sprechernotizen, Bildschirmfotos aus der Demo). Privat, bis der Nutzer sie über *Teilen* freigibt.
-  Platzhalter `[€__]`, `[__]`, `[Datum]` auf den Folien „Technik und Kosten“ und „Nächste Schritte“ sind noch offen.
-- **Dateien beim Nutzer:** `~/Desktop/Claude Sitzungen/` enthält
-  `2026-11-30 Handoff Vereinskasse PBC.md` (Kopie dieser Datei), `2026-11-30 Vereinskasse Präsentation Vorstand.pdf`
-  (Stand 18 Folien) und `PBC Gelnhausen Logo.png` (freigestelltes Logo zum Hochladen unter Einstellungen → Vereinsdesign).
-- **Nächster sinnvoller Schritt:** mit dem Vorstand die Entscheidungen klären (TSE, Budget, Preise/Altersgrenzen,
-  Rollen, Abrechnung/Limit, Start), dann Hardware beschaffen und auf dem Raspberry Pi einrichten (siehe README).
+- **Präsentation für den Vorstand:** Folien-Artifact https://claude.ai/artifact/Rk9uBBFLZDYLnt53b6WvVy, **21 Folien**
+  (u. a. „Die Vorteile auf einen Blick“, „Bar oder per PayPal“, „So erfüllt die Kasse die GoBD“ als Tabelle mit offenen Punkten),
+  Full-HD-Bildschirmfotos, Sprechernotizen. Privat, bis der Nutzer sie über *Teilen* freigibt.
+  Offene Platzhalter: `[€__]`, `[__]`, `[__] %` (PayPal-Gebühr), `[Datum]` auf „Technik und Kosten“ und „Nächste Schritte“.
+- **Erklärvideo:** 4:19 min, Full HD, Stimme Anna (macOS-Systemstimme), Untertitel, Tipp-Animationen, leise Musik.
+  Teile: Vorteile → Am Tresen → Bezahlen (bar/PayPal) → Vorstand & Kassenwart → Finanzamt & Steuern (inkl. TSE-Hinweis).
+  Neu erzeugen: `werkzeuge/video/LIESMICH.md`. Der PayPal-QR im Video ist ein markierter Beispiel-Code ohne Konto.
+- **Dateien beim Nutzer:** `~/Desktop/Claude Sitzungen/` enthält diese Datei als Kopie, die PDF der Präsentation (21 Seiten),
+  `Vereinskasse PBC – Erklärvideo (Full HD).mp4` (~81 MB), `… (klein, zum Verschicken).mp4` (~23 MB, 720p) und das Logo.
+- **Nächster sinnvoller Schritt:** Vorstand entscheidet (TSE, Budget, Preise/Altersgrenzen, Rollen, Abrechnung/Limit, Start,
+  PayPal-Konto). Danach: **Verfahrensdokumentation** erstellen (GoBD-Pflicht, noch offen), Hardware beschaffen, Raspberry Pi einrichten.
 
 ## Worum es geht
 
@@ -30,7 +33,10 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 - `server.py`: Router (`@route`), alle API-Endpunkte (`/api/kasse/*`, `/api/admin/*`), statische Dateien.
 - `db.py`: Schema und Migrationen (in `conn()`), Hashkette, PIN-HMAC, Gastzugänge, Backups, Demo-Daten.
 - `static/kasse.*`: Kassenoberfläche (Touch, hell im Vereinsdesign). `static/admin.*`: Verwaltung. `static/design.js`: Vereinsfarbe und Wappen für beide.
-- `static/admin-erweiterungen.js`: wird nach `admin.js` geladen und hängt sich an dessen `SEITEN`/Hilfsfunktionen: Barkasse, Statistik, Vereinskonten, Gutschrift, Startgeld, Etiketten (EAN-13-SVG), Einstellungen für Limit/Beleg/Sicherung/E-Mail.
+- `static/admin-erweiterungen.js`: wird nach `admin.js` geladen und hängt sich an dessen `SEITEN`/Hilfsfunktionen: Barkasse, Statistik, Vereinskonten, Gutschrift, Startgeld, Etiketten (EAN-13-SVG), Einstellungen für Limit/Beleg/Sicherung/E-Mail/PayPal.
+- `qr.py`: eigener QR-Code-Erzeuger (Byte-Modus, Stufe M, Version 1–10), geprüft mit der macOS-QR-Erkennung (CIDetector).
+- `tests/test_paypal.py`: API-Test des PayPal-Ablaufs gegen eine laufende Demo (`--demo --port 8099`).
+- `werkzeuge/video/`: Erzeugung des Erklärvideos (siehe LIESMICH.md).
 - `db.py` → `_migrieren()`: Tabellen, deren Definition in `SCHEMA` sich geändert hat (mitglieder, artikel, journal, kassenabschluss), werden beim Start neu aufgebaut (Daten und Hashkette bleiben). Neue Spalten/CHECKs also einfach in `SCHEMA` eintragen.
 - Start: `python3 server.py [--demo] [--port 8080]`. Die Datenbank liegt in `daten/vereinskasse.db` (Pfad per Umgebungsvariable `VEREINSKASSE_DB` änderbar).
 - `daten/` ist per `.gitignore` ausgeschlossen (DB, `pin.key`, Backups). **Niemals einchecken.**
@@ -42,7 +48,8 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 |---|---|
 | Plattform | Web-App auf Mini-PC/Raspberry Pi, Verwaltung im Browser |
 | Bezahlmodell | **Deckel** pro Mitglied, später bezahlen |
-| Zahlarten | Bar (Hauptfall). Überweisung und PayPal nur als manuelle Erfassung in der Verwaltung. Echte PayPal-Anbindung **später** |
+| Zahlarten | Bar (Vorstand bestätigt) und **PayPal per QR-Code** an der Kasse. Überweisung zusätzlich manuell in der Verwaltung |
+| PayPal | QR-Code mit `paypal.me/<Name>/<Betrag>EUR`, lokal erzeugt. Mitglied tippt „Ich habe bezahlt“ → `paypal_meldungen` (offen). **Standard: Gutschrift erst nach Bestätigung durch Vorstand** (Nutzer hat die Frage offen gelassen, daher die vorsichtige Variante); Einstellung `paypal_sofort=1` bucht sofort mit Prüfliste. `paypal_me` leer = Knopf ausgeblendet (Verein hat noch **kein** PayPal-Konto); `BEISPIEL…` = Vorführmodus ohne echtes Konto |
 | Anmeldung Kasse | Chip **oder nur PIN** (ohne Mitgliedsnummer, das wissen die meisten nicht) |
 | PIN | 4 Ziffern, selbst gewählt, **global eindeutig**, nur der Admin kann zurücksetzen (Einmal-PIN). Gespeichert als HMAC mit Schlüssel in `daten/pin.key` |
 | PIN-Schutz | Gerätweite Sperre: 5 Fehlversuche in 10 Min. → PIN-Login 2 Min. gesperrt (Chip geht weiter). Eine abgelehnte „PIN schon vergeben“ zählt als Fehlversuch |
@@ -89,7 +96,7 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 - `mitglieder`: rolle ∈ mitglied/gast/vorstand/admin/konto, `chip_uid`, `pin_hash` (HMAC, UNIQUE), `pin_temporaer`, `gast_pin` (Klartext, nur bei Gästen), `ausgegeben_von`/`ausgegeben_am` (Gäste), `geburtsdatum`, `email`, `deckel_limit_cent`, `ausgetreten_am`
 - `artikel`: Preis Mitglied/Gast in Cent, `mwst_satz`, `bestand`, `mindestbestand`, `schnelltaste`, `altersgrenze`
 - `journal`: typ ∈ verkauf/storno/zahlung/zahlung_storno/gutschrift/startgeld. `betrag_cent` > 0 = Forderung, < 0 = Zahlung/Gutschrift. Saldo = SUM(betrag_cent). Umsatz = verkauf/storno **mit** `artikel_id`, ohne Vereinskonten
-- `barkasse`, `kassenabschluss` (mit `journal_bis_id`/`barkasse_bis_id`), `lagerbewegungen`, `protokoll`, `zahlung_pruefung`, `einstellungen`
+- `barkasse`, `kassenabschluss` (mit `journal_bis_id`/`barkasse_bis_id`), `lagerbewegungen`, `protokoll`, `zahlung_pruefung`, `paypal_meldungen` (offen/bestaetigt/abgelehnt), `einstellungen`
 
 ## Testen
 
@@ -114,6 +121,8 @@ von einem Vorstand bestätigt. Dazu gehören Lagerbestand, Berichte und Exporte 
 8. Billardtisch-Zeitabrechnung: vom Nutzer **vorerst zurückgestellt** (01.12.2026).
 9. Bondrucker und Etikettendruck mit echter Hardware testen. Die Druckränder hängen vom Drucker ab.
 10. Steuerliche Behandlung von Bewirtung, Freigetränken und Startgeldern mit dem Steuerberater klären.
+11. **Verfahrensdokumentation** nach GoBD erstellen (Beschreibung von System, Abläufen, Rollen, Sicherung). In der Präsentation als offen markiert.
+12. PayPal: Vereinskonto (am besten Geschäftskonto) anlegen, Name in den Einstellungen eintragen, Gebühren klären; entscheiden, ob „sofort gutschreiben“.
 
 ## Arbeitsweise mit dem Nutzer
 

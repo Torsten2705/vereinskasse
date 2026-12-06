@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@400..700&family=Public+Sans:wght@400;600;700&display=swap">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; }
+  body { font-family: "Public Sans", Arial, sans-serif; color: #F4F7FB; position: relative;
+    background: radial-gradient(ellipse at 50% 30%, #1d3f6e 0%, #0B1A30 75%); }
+  .schaerpe { position: absolute; inset: 0; }
+  .inhalt { position: absolute; inset: 0; padding: 70px 90px; display: flex; flex-direction: column; }
+  h1 { font-family: Oswald, sans-serif; font-weight: 700; font-size: 96px; text-transform: uppercase; line-height: 1; letter-spacing: .01em; }
+  h2 { font-family: Oswald, sans-serif; font-weight: 600; font-size: 58px; text-transform: uppercase; line-height: 1.05; }
+  .eyebrow { font-weight: 700; font-size: 18px; color: #8FB4E6; text-transform: uppercase; letter-spacing: .16em; margin-bottom: 10px; }
+  .unter { font-size: 28px; color: #BFD0E8; margin-top: 18px; }
+  .logo { width: 150px; height: 186px; object-fit: contain; filter: drop-shadow(0 0 24px rgba(56,111,177,.7)); }
+  .mitte { align-items: center; justify-content: center; text-align: center; }
+  .liste { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 26px; margin-top: 34px; }
+  .liste.eine { grid-template-columns: 1fr; gap: 10px; margin-top: 24px; }
+  .liste.eine .punkt { padding: 10px 18px; }
+  .liste.eine .punkt b { font-size: 23px; }
+  .liste.eine .punkt span { font-size: 17px; }
+  .liste.eine .nr { font-size: 28px; }
+  .punkt { background: rgba(244,247,251,.07); border: 1px solid rgba(244,247,251,.12); border-left: 6px solid #386FB1;
+    border-radius: 12px; padding: 16px 20px; display: flex; gap: 16px; align-items: flex-start; }
+  .punkt.aus { opacity: .0; }
+  .punkt.neu { border-left-color: #F2B705; background: rgba(242,183,5,.10); }
+  .nr { font-family: Oswald, sans-serif; font-weight: 700; font-size: 34px; color: #8FB4E6; line-height: 1; min-width: 34px; }
+  .punkt b { display: block; font-family: Oswald, sans-serif; font-weight: 600; font-size: 26px; text-transform: uppercase; letter-spacing: .02em; }
+  .punkt span { font-size: 19px; color: #C9D7EA; }
+  .hinweis { margin-top: 18px; background: rgba(242,183,5,.12); border: 1px solid rgba(242,183,5,.5); border-radius: 10px;
+    padding: 12px 18px; font-size: 18px; color: #FCE9B0; }
+  .kapitel-nr { font-family: Oswald, sans-serif; font-size: 160px; font-weight: 700; color: #386FB1; line-height: .9; }
+</style></head>
+<body>
+<svg class="schaerpe" viewBox="0 0 1280 720" preserveAspectRatio="none"><polygon points="860,720 1110,720 1450,0 1200,0" fill="#386FB1" fill-opacity=".45"/>
+  <polygon points="1180,720 1220,720 1560,0 1520,0" fill="#F4F7FB" fill-opacity=".07"/></svg>
+<div class="inhalt" id="inhalt"></div>
+<script>
+const p = new URLSearchParams(location.search);
+const tafel = p.get("tafel"), schritt = +(p.get("schritt") || 99);
+const LOGO = p.get("logo");
+const VORTEILE = [
+  ["Keine Strichliste mehr", "Chip oder PIN, Getränk scannen, fertig"],
+  ["Jeder hat seinen Deckel", "Jederzeit sehen, was man verzehrt hat"],
+  ["Bar oder PayPal", "Bequem bezahlen, auch ohne Kleingeld"],
+  ["Lager führt sich selbst", "Rechtzeitig nachbestellen, weniger Schwund"],
+  ["Weniger Arbeit im Vorstand", "Kassenblatt und Berichte auf Knopfdruck"],
+  ["Sauber fürs Finanzamt", "Lückenlos und unveränderbar dokumentiert"],
+];
+const RECHT = [
+  ["Unveränderbar", "Gebuchtes kann nicht mehr geändert oder gelöscht werden"],
+  ["Storno nur mit Begründung", "Korrekturen als Gegenbuchung, lückenlos nachvollziehbar"],
+  ["Digitale Prüfkette", "Jede Buchung ist mit der vorherigen verkettet: Manipulation fällt auf"],
+  ["10 Jahre aufbewahrt", "Tägliche Sicherung, Export für Steuerberater und Betriebsprüfung"],
+  ["Steuern sauber getrennt", "Umsatz nach Steuersatz, Bewirtung und Startgelder separat"],
+];
+const liste = (daten, klasse) => `<div class="liste ${klasse || ""}">${daten.map(([t, s], i) =>
+  `<div class="punkt ${i >= schritt ? "aus" : ""} ${i === schritt - 1 ? "neu" : ""}"><div class="nr">${i + 1}</div><div><b>${t}</b><span>${s}</span></div></div>`).join("")}</div>`;
+const el = document.getElementById("inhalt");
+if (tafel === "titel") {
+  el.className = "inhalt mitte";
+  el.innerHTML = `<img class="logo" src="${LOGO}"><p class="eyebrow" style="margin-top:26px">PBC Gelnhausen e.V.</p><h1>Die neue Vereinskasse</h1>
+    <p class="unter">So funktioniert's – in wenigen Minuten erklärt</p>`;
+} else if (tafel === "vorteile") {
+  el.innerHTML = `<p class="eyebrow">Warum eine digitale Vereinskasse?</p><h2>Die Vorteile auf einen Blick</h2>${liste(VORTEILE)}`;
+} else if (tafel === "recht") {
+  el.innerHTML = `<p class="eyebrow">Finanzamt und Steuern</p><h2>Sauber dokumentiert nach GoBD</h2>${liste(RECHT, "eine")}
+    <p class="hinweis" style="${schritt < 6 ? "opacity:0" : ""}">Wichtig: Ob zusätzlich eine zertifizierte TSE nötig ist (Kassensicherungsverordnung, § 146a AO), klären wir mit unserem Steuerberater.</p>`;
+} else if (tafel === "kapitel") {
+  el.className = "inhalt";
+  el.style.justifyContent = "center";
+  el.innerHTML = `<div class="kapitel-nr">${p.get("nr")}</div><h1 style="font-size:84px;margin-top:10px">${p.get("titel")}</h1><p class="unter">${p.get("unter") || ""}</p>`;
+} else if (tafel === "ende") {
+  el.className = "inhalt mitte";
+  el.innerHTML = `<img class="logo" src="${LOGO}"><h1 style="font-size:70px;margin-top:30px">Einfach für alle.<br>Sauber für den Verein.</h1>
+    <p class="unter">Fragen? Sprich uns vom Vorstand gerne an.</p>`;
+}
+</script>
+</body></html>

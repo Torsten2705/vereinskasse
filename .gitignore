@@ -11,3 +11,18 @@ __pycache__/
 
 # System
 .DS_Store
+
+# Video-Erzeugung: Zwischenergebnisse und Ausgaben
+werkzeuge/video/bilder/
+werkzeuge/video/ton/
+werkzeuge/video/frames/
+werkzeuge/video/jpg/
+werkzeuge/video/kontrolle*/
+werkzeuge/video/vorschau/
+werkzeuge/video/chrome-profil*/
+werkzeuge/video/logo.png
+werkzeuge/video/ton.wav
+werkzeuge/video/zeitplan.json
+werkzeuge/video/videorenderer
+werkzeuge/video/werkzeug
+*.mp4
