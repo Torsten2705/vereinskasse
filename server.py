@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import db
+import qr
 
 BASIS = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASIS, "static")
@@ -224,6 +225,7 @@ def kasse_info(req):
         **design(),
         "timeout": int(db.einstellung("kasse_timeout_sekunden")),
         "beleg_modus": db.einstellung("beleg_modus"),
+        "paypal_aktiv": bool((db.einstellung("paypal_me") or "").strip()),
         "vereinskonten": db.q("SELECT id, vorname, nachname FROM mitglieder WHERE rolle='konto' AND aktiv=1 ORDER BY mitgliedsnr"),
         "schnelltasten": db.q("""SELECT id, name, kategorie, preis_mitglied_cent, preis_gast_cent, bestand
                                  FROM artikel WHERE aktiv=1 AND schnelltaste=1 ORDER BY kategorie, name"""),
@@ -410,7 +412,8 @@ def kasse_konto(req):
         storno_moeglich = datetime.fromisoformat(letzte["zeit"]) > grenze and bool(offene_positionen_von_bon(letzte["bon_nr"]))
     buchungen = z.pop("buchungen")
     return {"saldo_cent": db.saldo(m["id"]), "buchungen": buchungen, "storno_moeglich": storno_moeglich,
-            "ist_gast": m["rolle"] == "gast", "limit_cent": deckel_limit(m), **z}
+            "ist_gast": m["rolle"] == "gast", "limit_cent": deckel_limit(m),
+            "paypal_offen_cent": db.q1("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM paypal_meldungen WHERE mitglied_id=? AND status='offen'", (m["id"],))["s"], **z}
 
 
 # ---------------------------------------------------------------- Gäste
@@ -555,6 +558,96 @@ def kasse_bezahlen(req):
             "bestaetigt_von": f"{bestaetiger['vorname']} {bestaetiger['nachname']}", "quittung": quittung}
 
 
+# ---------------------------------------------------------------- PayPal
+# Das Mitglied scannt an der Kasse einen QR-Code (PayPal.me-Link mit Betrag) und zahlt mit dem eigenen Handy.
+# Danach tippt es „Ich habe bezahlt“. Standard: Die Zahlung wird erst gutgeschrieben, wenn ein Vorstand den
+# Eingang im PayPal-Konto bestätigt hat. Mit paypal_sofort=1 wird sofort gutgeschrieben und der Vorstand prüft danach.
+
+def paypal_ziel(betrag_cent):
+    """(qr_inhalt, link, ist_beispiel) für den Betrag. Ein Name, der mit BEISPIEL beginnt, zeigt nur einen
+    Hinweistext (für Vorführungen), damit niemals auf ein fremdes Konto verwiesen wird."""
+    name = (db.einstellung("paypal_me") or "").strip()
+    if not name:
+        raise Fehler(409, "PayPal ist noch nicht eingerichtet.")
+    if name.upper().startswith("BEISPIEL"):
+        return "BEISPIEL – hier steht später der PayPal-Link des Vereins.", None, True
+    link = f"https://paypal.me/{name}/{betrag_cent / 100:.2f}EUR"
+    return link, link, False
+
+
+@route("GET", "/api/kasse/paypal")
+def kasse_paypal(req):
+    m = sitzung(req, "kasse")
+    betrag = cent((req.query.get("betrag") or ["0"])[0])
+    if betrag <= 0:
+        raise Fehler(400, "Bitte einen Betrag angeben.")
+    inhalt, link, beispiel = paypal_ziel(betrag)
+    return {"svg": qr.svg(inhalt), "link": link, "beispiel": beispiel, "betrag_cent": betrag,
+            "sofort": db.einstellung("paypal_sofort") == "1"}
+
+
+@route("POST", "/api/kasse/paypal-gemeldet")
+def kasse_paypal_gemeldet(req):
+    m = sitzung(req, "kasse")
+    betrag = cent(req.json.get("betrag"))
+    paypal_ziel(betrag)   # prüft, ob PayPal eingerichtet ist
+    if betrag <= 0 or betrag > 100000:
+        raise Fehler(400, "Ungültiger Betrag.")
+    sofort = db.einstellung("paypal_sofort") == "1"
+    with db.Transaktion() as c:
+        if sofort:
+            jid = db.journal_buchen(c, typ="zahlung", mitglied_id=m["id"], betrag_cent=-betrag, zahlart="paypal",
+                                    erfasst_von=m["id"], notiz="PayPal, vom Mitglied gemeldet – Prüfung durch Vorstand offen")
+            c.execute("""INSERT INTO paypal_meldungen(zeit, mitglied_id, betrag_cent, status, journal_id, notiz)
+                         VALUES (?,?,?, 'bestaetigt', ?, 'sofort gutgeschrieben')""", (db.jetzt(), m["id"], betrag, jid))
+        else:
+            c.execute("INSERT INTO paypal_meldungen(zeit, mitglied_id, betrag_cent) VALUES (?,?,?)", (db.jetzt(), m["id"], betrag))
+        db.protokollieren(c, m["id"], "paypal_gemeldet", {"betrag_cent": betrag, "sofort": sofort})
+    saldo = db.saldo(m["id"])
+    beendet = False
+    if sofort and m["rolle"] == "gast" and saldo == 0:
+        with db.Transaktion() as c:
+            gast_freigeben(c, m["id"], m["id"])
+        beendet = True
+    return {"ok": True, "sofort": sofort, "saldo_cent": saldo, "gast_beendet": beendet}
+
+
+@route("POST", r"/api/admin/paypal/(\d+)/bestaetigen")
+def admin_paypal_bestaetigen(req, pid):
+    vorstand = sitzung(req, "admin", ("vorstand", "admin"))
+    with db.Transaktion() as c:
+        p = c.execute("SELECT * FROM paypal_meldungen WHERE id=? AND status='offen'", (pid,)).fetchone()
+        if not p:
+            raise Fehler(404, "Keine offene PayPal-Meldung.")
+        if db.einstellung("vier_augen_zahlung") == "1" and p["mitglied_id"] == vorstand["id"]:
+            raise Fehler(403, "Vier-Augen-Prinzip: Die eigene Zahlung muss ein anderes Vorstandsmitglied bestätigen.")
+        jid = db.journal_buchen(c, typ="zahlung", mitglied_id=p["mitglied_id"], betrag_cent=-p["betrag_cent"], zahlart="paypal",
+                                bestaetigt_von=vorstand["id"], erfasst_von=vorstand["id"], notiz="PayPal-Eingang im Vereinskonto geprüft")
+        c.execute("UPDATE paypal_meldungen SET status='bestaetigt', bearbeitet_von=?, bearbeitet_am=?, journal_id=? WHERE id=?",
+                  (vorstand["id"], db.jetzt(), jid, pid))
+        db.protokollieren(c, vorstand["id"], "paypal_bestaetigt", {"meldung": int(pid), "journal_id": jid})
+        m = c.execute("SELECT * FROM mitglieder WHERE id=?", (p["mitglied_id"],)).fetchone()
+        saldo = c.execute("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM journal WHERE mitglied_id=?", (m["id"],)).fetchone()["s"]
+        if m["rolle"] == "gast" and m["ausgegeben_von"] and saldo == 0:
+            gast_freigeben(c, m["id"], vorstand["id"])
+    return {"ok": True}
+
+
+@route("POST", r"/api/admin/paypal/(\d+)/ablehnen")
+def admin_paypal_ablehnen(req, pid):
+    vorstand = sitzung(req, "admin", ("vorstand", "admin"))
+    grund = (req.json.get("grund") or "").strip()
+    if not grund:
+        raise Fehler(400, "Bitte einen Grund angeben.")
+    with db.Transaktion() as c:
+        if not c.execute("SELECT 1 FROM paypal_meldungen WHERE id=? AND status='offen'", (pid,)).fetchone():
+            raise Fehler(404, "Keine offene PayPal-Meldung.")
+        c.execute("UPDATE paypal_meldungen SET status='abgelehnt', bearbeitet_von=?, bearbeitet_am=?, notiz=? WHERE id=?",
+                  (vorstand["id"], db.jetzt(), grund, pid))
+        db.protokollieren(c, vorstand["id"], "paypal_abgelehnt", {"meldung": int(pid), "grund": grund})
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- Verwaltung
 
 VERWALTUNG = ("vorstand", "admin")
@@ -606,8 +699,8 @@ def admin_ich(req):
 
 OFFENE_PRUEFUNGEN = """SELECT j.id, j.zeit, -j.betrag_cent AS betrag_cent, j.zahlart, g.mitgliedsnr, g.vorname, g.nachname,
                      b.vorname AS b_vorname, b.nachname AS b_nachname
-              FROM journal j JOIN mitglieder g ON g.id=j.mitglied_id JOIN mitglieder b ON b.id=j.bestaetigt_von
-              WHERE j.typ='zahlung' AND g.rolle='gast' AND b.rolle='mitglied'
+              FROM journal j JOIN mitglieder g ON g.id=j.mitglied_id LEFT JOIN mitglieder b ON b.id=j.bestaetigt_von
+              WHERE j.typ='zahlung' AND ((g.rolle='gast' AND b.rolle='mitglied') OR (j.zahlart='paypal' AND j.bestaetigt_von IS NULL))
                 AND NOT EXISTS (SELECT 1 FROM zahlung_pruefung p WHERE p.journal_id=j.id)
                 AND NOT EXISTS (SELECT 1 FROM journal s WHERE s.bezug_id=j.id AND s.typ='zahlung_storno')
               ORDER BY j.id"""
@@ -644,6 +737,8 @@ def admin_dashboard(req):
         "zahlungen_monat_cent": -db.q1("SELECT COALESCE(SUM(betrag_cent),0) AS s FROM journal WHERE typ IN ('zahlung','zahlung_storno') AND substr(zeit,1,7)=?", (monat,))["s"],
         "mindestbestand": db.q("SELECT id, name, bestand, mindestbestand FROM artikel WHERE aktiv=1 AND bestand <= mindestbestand ORDER BY bestand"),
         "pruefung_offen": db.q(OFFENE_PRUEFUNGEN),
+        "paypal_offen": db.q("""SELECT p.*, m.mitgliedsnr, m.vorname, m.nachname, m.rolle FROM paypal_meldungen p
+                                JOIN mitglieder m ON m.id=p.mitglied_id WHERE p.status='offen' ORDER BY p.id"""),
         "letzte_buchungen": db.q("""SELECT j.zeit, j.typ, j.artikelname, j.menge, j.betrag_cent, m.vorname, m.nachname
                                     FROM journal j JOIN mitglieder m ON m.id=j.mitglied_id ORDER BY j.id DESC LIMIT 10"""),
     }
@@ -1116,6 +1211,8 @@ def admin_einstellungen_speichern(req):
                 continue   # leeres Passwortfeld = unverändert lassen
             if k == "deckel_limit_euro" and not re.fullmatch(r"\d+([.,]\d{1,2})?", str(v)):
                 raise Fehler(400, "Deckel-Limit bitte als Betrag angeben (0 = kein Limit).")
+            if k == "paypal_me" and v and not re.fullmatch(r"[A-Za-z0-9]{1,40}", str(v)):
+                raise Fehler(400, "PayPal.me-Name: nur Buchstaben und Ziffern, ohne „paypal.me/“.")
             if k == "beleg_modus" and v not in ("aus", "frage", "immer"):
                 raise Fehler(400, "Ungültiger Beleg-Modus.")
             if k in ("smtp_port", "kasse_timeout_sekunden", "storno_minuten_selbst", "max_pin_fehlversuche", "sperre_minuten") \

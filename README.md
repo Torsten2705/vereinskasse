@@ -50,6 +50,7 @@ Dazu 10 Gastzugänge G001–G010 (PINs in der Verwaltung unter *Mitglieder & Dec
 - Chip erneut vorhalten = buchen und abmelden. Ohne Eingabe wird nach 20 s ein gefüllter Warenkorb gebucht und abgemeldet (einstellbar).
 - Eigene letzte Buchung innerhalb von 5 Minuten selbst stornieren
 - Deckel bar bezahlen (Mitglieder): Ein Vorstandsmitglied bestätigt mit eigenem Chip oder eigener PIN (**Vier-Augen-Prinzip**)
+- **PayPal:** Statt bar kann das Mitglied einen QR-Code mit dem Handy scannen (PayPal.me-Link des Vereins mit Betrag) und tippt danach „Ich habe bezahlt“. Standard: Der Deckel wird ausgeglichen, sobald ein Vorstand den Eingang im PayPal-Konto bestätigt. Einstellbar: sofort gutschreiben, der Vorstand prüft danach. Der QR-Code wird ohne Internet direkt von der Kasse erzeugt (`qr.py`).
 
 **Verwaltung** (Anmeldung mit Mitgliedsnummer + PIN)
 - **Übersicht:** offene Deckel, Umsatz, Zahlungseingang, Bargeld in der Kasse, Bewirtung, Deckel über dem Limit, Nachbestellliste, Prüfliste für Gastzahlungen, Warnung bei überfälliger externer Sicherung
@@ -144,4 +145,5 @@ cd /opt/vereinskasse && git pull && sudo systemctl restart vereinskasse
 - `static/kasse.*`: Kassenoberfläche
 - `static/admin.*`, `static/admin-erweiterungen.js`: Verwaltung
 - `static/design.js`: Vereinsfarbe und Wappen für Kasse und Verwaltung
+- `qr.py`: QR-Code-Erzeuger für den PayPal-Link (ohne Fremdbibliotheken)
 - `daten/`: Datenbank, PIN-Schlüssel, Logo und Sicherungen (wird automatisch angelegt, gehört **nicht** ins Repository)

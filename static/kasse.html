@@ -129,6 +129,41 @@
     </div>
   </section>
 
+  <!-- Zahlart wählen -->
+  <section id="s-zahlart" class="screen">
+    <div class="hell-wrap karte-weiss" style="max-width:860px">
+      <h2>Wie möchtest du <span id="za-betrag"></span> bezahlen?</h2>
+      <div class="zahlart-wahl">
+        <button class="zahlart" data-aktion="zahlart-bar"><b>Bar</b><span>Ein Vorstandsmitglied nimmt das Geld entgegen und bestätigt mit seinem Chip.</span></button>
+        <button class="zahlart" data-aktion="zahlart-paypal"><b>PayPal</b><span>QR-Code mit dem Handy scannen und direkt an den Verein zahlen.</span></button>
+      </div>
+      <button class="btn sekundaer" data-aktion="zurueck">Abbrechen</button>
+    </div>
+  </section>
+
+  <!-- PayPal: QR-Code -->
+  <section id="s-paypal" class="screen">
+    <div class="hell-wrap karte-weiss paypal-karte">
+      <div class="paypal-links">
+        <div id="p-qr" class="paypal-qr"></div>
+        <p class="beispiel-marke" id="p-beispiel" hidden>BEISPIEL – noch kein PayPal-Konto hinterlegt</p>
+      </div>
+      <div class="paypal-rechts">
+        <h2>Mit PayPal bezahlen</h2>
+        <p class="paypal-betrag" id="p-betrag"></p>
+        <ol class="paypal-schritte">
+          <li>Handy-Kamera oder PayPal-App öffnen</li>
+          <li>QR-Code scannen – der Betrag ist schon eingetragen</li>
+          <li>Zahlung in PayPal abschließen</li>
+          <li>Hier auf <b>„Ich habe bezahlt“</b> tippen</li>
+        </ol>
+        <p class="hinweis" id="p-hinweis"></p>
+        <button class="btn primaer riesig" data-aktion="paypal-bezahlt">Ich habe bezahlt</button>
+        <button class="btn sekundaer" data-aktion="zurueck">Abbrechen</button>
+      </div>
+    </div>
+  </section>
+
   <!-- Gast-PIN ausgegeben -->
   <section id="s-gast" class="screen">
     <div class="hell-wrap karte-weiss" style="max-width:820px">

@@ -276,6 +276,10 @@ SEITEN.einstellungen = async (el) => {
       <label>Beleg an der Kasse<select name="beleg_modus">
         ${[["aus", "Kein Beleg"], ["frage", "Auf Wunsch (Knopf „Beleg drucken“)"], ["immer", "Immer automatisch drucken"]].map(([w, t]) => `<option value="${w}" ${e.beleg_modus === w ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <p class="gedimmt" style="margin:0">Für einen Bondrucker (80 mm) Chromium mit <code>--kiosk-printing</code> starten, dann druckt die Kasse ohne Rückfrage.</p>
+      <label>PayPal.me-Name des Vereins (leer = PayPal an der Kasse ausgeblendet)<input name="paypal_me" value="${esc(e.paypal_me)}" placeholder="z. B. PBCGelnhausen"></label>
+      <label class="check"><input type="checkbox" name="paypal_sofort" ${e.paypal_sofort === "1" ? "checked" : ""}>
+        PayPal-Zahlungen sofort gutschreiben (sonst erst, wenn ein Vorstand den Eingang bestätigt)</label>
+      <p class="gedimmt" style="margin:0">Der Name ist der Teil nach <code>paypal.me/</code>. Für Vorführungen „BEISPIEL“ eintragen: Dann zeigt der QR-Code nur einen Hinweis und kein Konto.</p>
       <div><button class="btn primaer">Speichern</button></div>
     </form>
     <form class="karte" id="x-sicherung" style="display:flex;flex-direction:column;gap:.75rem">

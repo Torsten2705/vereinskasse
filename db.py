@@ -167,6 +167,19 @@ BEGIN SELECT RAISE(ABORT, 'Kassenabschlüsse sind unveränderbar.'); END;
 CREATE TRIGGER IF NOT EXISTS abschluss_kein_delete BEFORE DELETE ON kassenabschluss
 BEGIN SELECT RAISE(ABORT, 'Kassenabschlüsse sind unveränderbar.'); END;
 
+-- PayPal: vom Mitglied an der Kasse gemeldete Zahlungen, die der Vorstand im PayPal-Konto prüft
+CREATE TABLE IF NOT EXISTS paypal_meldungen (
+    id             INTEGER PRIMARY KEY,
+    zeit           TEXT NOT NULL,
+    mitglied_id    INTEGER NOT NULL REFERENCES mitglieder(id),
+    betrag_cent    INTEGER NOT NULL CHECK (betrag_cent > 0),
+    status         TEXT NOT NULL DEFAULT 'offen' CHECK (status IN ('offen','bestaetigt','abgelehnt')),
+    bearbeitet_von INTEGER REFERENCES mitglieder(id),
+    bearbeitet_am  TEXT,
+    journal_id     INTEGER REFERENCES journal(id),
+    notiz          TEXT
+);
+
 CREATE TABLE IF NOT EXISTS einstellungen (
     schluessel TEXT PRIMARY KEY,
     wert       TEXT NOT NULL
@@ -204,6 +217,8 @@ STANDARD_EINSTELLUNGEN = {
     "smtp_absender": "",
     "smtp_tls": "1",
     "mail_automatisch": "0",           # 1 = Kontoauszug des Vormonats am 1. automatisch versenden
+    "paypal_me": "",                   # PayPal.me-Name des Vereins; leer = PayPal an der Kasse ausgeblendet
+    "paypal_sofort": "0",              # 1 = gemeldete PayPal-Zahlung sofort gutschreiben (Vorstand prüft danach)
 }
 
 # Einstellungen, die nie an die Oberfläche zurückgegeben werden

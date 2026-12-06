@@ -180,7 +180,8 @@ async function npOk() {
         zahlBetrag = Math.round(parseFloat(w.replace(",", ".")) * 100);
         if (!(zahlBetrag > 0)) return toast("Bitte einen Betrag eingeben.");
         $("#v-betrag").textContent = euro(zahlBetrag);
-        return zeige("vorstand");
+        $("#za-betrag").textContent = euro(zahlBetrag);
+        return zeige(info.paypal_aktiv ? "zahlart" : "vorstand");
       }
       case "vorstand-pin":
         return vorstandBestaetigt({ pin: w });
@@ -284,7 +285,7 @@ async function kontoZeigen(zeitraum = kontoZeitraum) {
   try {
     const k = await api("/api/kasse/konto?zeitraum=" + zeitraum);
     saldo = k.saldo_cent;
-    $("#k-saldo").textContent = euro(saldo);
+    $("#k-saldo").textContent = euro(saldo) + (k.paypal_offen_cent ? ` · PayPal gemeldet, noch nicht bestätigt: ${euro(k.paypal_offen_cent)}` : "");
     $("#btn-storno").hidden = !k.storno_moeglich;
     $("#btn-pin-aendern").hidden = mitglied.rolle === "gast";
     document.querySelectorAll("#k-zeitraeume button").forEach((b) => b.classList.toggle("aktiv", b.dataset.zeitraum === zeitraum));
@@ -344,6 +345,32 @@ function bezahlenStarten() {
   $("#v-pin-btn").textContent = gast ? "Ohne Chip: PIN des Mitglieds eingeben" : "Vorstand ohne Chip: PIN eingeben";
   numpad({ zweck: "betrag", titel: "Wie viel wird bar bezahlt?", hinweis: `Offener Deckel: ${euro(saldo)}`,
     wert: (saldo / 100).toFixed(2).replace(".", ","), komma: true, max: 8 });
+}
+
+// ---------------------------------------------------------------- PayPal
+async function paypalZeigen() {
+  try {
+    const r = await api(`/api/kasse/paypal?betrag=${(zahlBetrag / 100).toFixed(2)}`);
+    $("#p-qr").innerHTML = r.svg;
+    $("#p-betrag").textContent = euro(r.betrag_cent);
+    $("#p-beispiel").hidden = !r.beispiel;
+    $("#p-hinweis").textContent = r.sofort
+      ? "Die Zahlung wird sofort gutgeschrieben. Der Vorstand prüft den Eingang im PayPal-Konto."
+      : "Dein Deckel wird ausgeglichen, sobald der Vorstand den Eingang im PayPal-Konto bestätigt hat.";
+    zeige("paypal");
+  } catch (e) { toast(e.message); }
+}
+
+async function paypalGemeldet() {
+  if (!confirm(`Hast du ${euro(zahlBetrag)} per PayPal an den Verein gezahlt?`)) return;
+  try {
+    const r = await api("/api/kasse/paypal-gemeldet", { betrag: zahlBetrag / 100 });
+    saldo = r.saldo_cent;
+    if (r.gast_beendet) { token = null; return fertig("Danke für deinen Besuch!", "PayPal-Zahlung erhalten. Der Gastzugang ist beendet."); }
+    fertig("Danke!", r.sofort
+      ? `${euro(zahlBetrag)} per PayPal gutgeschrieben. Der Vorstand prüft den Eingang. Offener Deckel: ${euro(saldo)}`
+      : `${euro(zahlBetrag)} per PayPal gemeldet. Sobald der Vorstand den Eingang bestätigt, ist dein Deckel ausgeglichen.`, hauptZeigen);
+  } catch (e) { toast(e.message); }
 }
 
 async function vorstandBestaetigt(vorstand) {
@@ -436,6 +463,9 @@ document.addEventListener("click", (e) => {
     case "bezahlen": return bezahlenStarten();
     case "vorstand-pin": return numpad({ zweck: "vorstand-pin", titel: mitglied.rolle === "gast" ? "PIN des bestätigenden Mitglieds" : "PIN Vorstand", maske: true, max: 4 });
     case "gast-ausgeben": return gastAusgeben();
+    case "zahlart-bar": return zeige("vorstand");
+    case "zahlart-paypal": return paypalZeigen();
+    case "paypal-bezahlt": return paypalGemeldet();
     case "runde": return numpad({ zweck: "runde", titel: "Runde für wie viele Personen?",
       hinweis: "Jeder Artikel im Warenkorb wird so oft gebucht – alles auf deinen Deckel.", max: 2 });
     case "beleg-drucken":
@@ -454,7 +484,8 @@ document.addEventListener("click", (e) => {
 setInterval(() => {
   const hinweis = $("#timeout-hinweis");
   if (modus === "start" || modus === "fertig") { hinweis.hidden = true; return; }
-  const rest = info.timeout - Math.floor((Date.now() - letzteAktivitaet) / 1000);
+  const grenze = modus === "paypal" ? Math.max(info.timeout, 180) : info.timeout;
+  const rest = grenze - Math.floor((Date.now() - letzteAktivitaet) / 1000);
   if (rest <= 5 && rest > 0) {
     hinweis.hidden = false;
     hinweis.textContent = warenkorb.length && modus === "haupt"

@@ -138,6 +138,14 @@ const SEITEN = {};
 SEITEN.uebersicht = async (el) => {
   const d = await api("/api/admin/dashboard");
   el.onclick = async (e) => {
+    const ok = e.target.closest("[data-paypal-ok]"), nein = e.target.closest("[data-paypal-nein]");
+    if (ok) {
+      try { await api(`/api/admin/paypal/${ok.dataset.paypalOk}/bestaetigen`, {}); toast("PayPal-Eingang bestätigt, Deckel ausgeglichen.", true); neuLaden(); }
+      catch (err) { toast(err.message); }
+      return;
+    }
+    if (nein) return dialog("PayPal-Zahlung nicht eingegangen", [{ name: "grund", label: "Grund (z. B. kein Eingang nach 3 Tagen)", voll: true, pflicht: true }],
+      async (d) => { await api(`/api/admin/paypal/${nein.dataset.paypalNein}/ablehnen`, d); toast("Meldung abgelehnt, der Deckel bleibt offen.", true); neuLaden(); }, "Ablehnen");
     const b = e.target.closest("[data-geprueft]"); if (!b) return;
     try { await api(`/api/admin/zahlung/${b.dataset.geprueft}/geprueft`, {}); toast("Als geprüft vermerkt.", true); neuLaden(); }
     catch (err) { toast(err.message); }
@@ -159,12 +167,23 @@ SEITEN.uebersicht = async (el) => {
   ${d.backup_extern.ziel && (!d.backup_extern.zuletzt || (Date.now() - new Date(d.backup_extern.zuletzt)) > 2 * 86400000) ? `<div class="karte" style="border-top-color:var(--warn);background:var(--warn-bg)">
     <h2>⚠ Externe Sicherung überfällig</h2><p style="margin:0">Letzte Sicherung nach <code>${esc(d.backup_extern.ziel)}</code>:
     ${d.backup_extern.zuletzt ? zeit(d.backup_extern.zuletzt) : "noch nie"}. Ist der USB-Stick eingesteckt bzw. das Netzlaufwerk erreichbar?</p></div>` : ""}
+  ${d.paypal_offen.length ? `<div class="karte" style="border-top-color:var(--verein)">
+    <h2>PayPal-Zahlungen bestätigen (${d.paypal_offen.length})</h2>
+    <p class="gedimmt" style="margin-top:0">Diese Zahlungen haben Mitglieder an der Kasse gemeldet. Bitte im PayPal-Konto des Vereins nachsehen:
+      Ist das Geld da, „Eingang bestätigt“ wählen. Dann wird der Deckel ausgeglichen.</p>
+    <table><thead><tr><th>Zeit</th><th>Mitglied</th><th class="r">Betrag</th><th></th></tr></thead><tbody>
+    ${d.paypal_offen.map((p) => `<tr><td>${zeit(p.zeit)}</td><td>${esc(p.mitgliedsnr)} ${esc(p.vorname)} ${esc(p.nachname)}${p.rolle === "gast" ? ' <span class="marke">Gast</span>' : ""}</td>
+      <td class="r">${euro(p.betrag_cent)}</td><td class="r" style="white-space:nowrap">
+      <button class="btn klein" data-paypal-ok="${p.id}">✓ Eingang bestätigt</button>
+      <button class="btn klein gefahr" data-paypal-nein="${p.id}">Nicht eingegangen</button></td></tr>`).join("")}
+    </tbody></table></div>` : ""}
   ${d.pruefung_offen.length ? `<div class="karte" style="border-color:var(--warn);background:var(--warn-bg)">
-    <h2>⚠ Gastzahlungen ohne Vorstand – bitte prüfen (${d.pruefung_offen.length})</h2>
-    <p class="gedimmt" style="margin-top:0">Diese Barzahlungen von Vereinsgästen hat ein Mitglied bestätigt. Bitte Bargeld in der Kasse kontrollieren und abhaken.</p>
+    <h2>⚠ Zahlungen ohne Vorstand – bitte prüfen (${d.pruefung_offen.length})</h2>
+    <p class="gedimmt" style="margin-top:0">Barzahlungen von Vereinsgästen, die ein Mitglied bestätigt hat, und sofort gutgeschriebene PayPal-Zahlungen.
+      Bitte Bargeld bzw. PayPal-Konto kontrollieren und abhaken.</p>
     <table><thead><tr><th>Beleg</th><th>Zeit</th><th>Gast</th><th>Bestätigt durch</th><th class="r">Betrag</th><th></th></tr></thead><tbody>
     ${d.pruefung_offen.map((z) => `<tr><td>${z.id}</td><td>${zeit(z.zeit)}</td><td>${esc(z.vorname)} ${esc(z.nachname)}</td>
-      <td>${esc(z.b_vorname)} ${esc(z.b_nachname)}</td><td class="r">${euro(z.betrag_cent)}</td>
+      <td>${z.b_vorname ? esc(z.b_vorname) + " " + esc(z.b_nachname) : "PayPal, vom Mitglied gemeldet"}</td><td class="r">${euro(z.betrag_cent)}</td>
       <td class="r"><button class="btn klein" data-geprueft="${z.id}">✓ Geprüft</button></td></tr>`).join("")}
     </tbody></table></div>` : ""}
   <div class="zwei">
